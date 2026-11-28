@@ -98,6 +98,11 @@ class TournamentMatch(BaseModel):
         ge=0,
         description="Position within the round, only when the feed has a unique one",
     )
+    league: str | None = Field(
+        default=None,
+        description="The side both teams play on, when the source states it "
+        "per squad (assist 'U15 AD'). Wins over the competition prefix",
+    )
 
     @field_validator("kickoff_local")
     @classmethod
@@ -186,7 +191,7 @@ class TournamentMatch(BaseModel):
             # missing-table rejects a tournament message that has a division.
             division=None,
             division_id=None,
-            league=league_for(self.competition),
+            league=self.league or league_for(self.competition),
             home_score=self.home_score if self.has_score() else None,
             away_score=self.away_score if self.has_score() else None,
             home_penalty_score=home_pens,

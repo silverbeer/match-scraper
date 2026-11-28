@@ -207,6 +207,8 @@ class TestFetch:
             "source_division": "Playoff",
             "source_round_label": "Round of 16",
             "bracket_position": None,
+            # Both squads are named bare "U15": Homegrown.
+            "league": "Homegrown",
         }
 
     async def test_group_and_round_come_from_bracket_and_stage(self):
@@ -395,4 +397,136 @@ class TestSameOutputAsModular11:
         right = from_modular11.model_dump(mode="json")
         assert left.pop("external_match_id") == "40002"
         assert right.pop("external_match_id") == "m11-75-16416"
+        # assist names the side per squad ("U15"); modular11 has no such field.
+        assert left.pop("league") == "Homegrown"
+        assert right.pop("league") is None
         assert left == right
+
+
+# MLS NEXT Fest 2026's real shape for its Showcase stage (SB-1851): brackets
+# one level down, per age group, under competition_stage_categories, and
+# without an age_group_id of their own.
+NESTED = {
+    **FEST,
+    "competition_season": {
+        **FEST["competition_season"],
+        "competitions": [
+            *FEST["competition_season"]["competitions"],
+            {"id": 3, "name": "Fest - Showcase"},
+        ],
+        "competition_season_stages": [
+            *FEST["competition_season"]["competition_season_stages"],
+            {
+                "id": 4,
+                "name": "Showcase",
+                "competition_stage_categories": [
+                    {
+                        "id": 33,
+                        "name": "U15",
+                        "age_group_id": 44,
+                        "competition_brackets": [
+                            {"id": 601, "name": "Group 1", "gender": "male"}
+                        ],
+                    }
+                ],
+            },
+        ],
+        "events": [
+            *FEST["competition_season"]["events"],
+            _event(5, "66319", 601, competition_id=3, completed=False),
+        ],
+    },
+}
+
+
+class TestNestedBrackets:
+    def test_stage_brackets_reads_both_levels(self):
+        from src.scraper.assist_client import stage_brackets
+
+        stage = NESTED["competition_season"]["competition_season_stages"][-1]
+        assert stage_brackets(stage) == [
+            {"id": 601, "name": "Group 1", "gender": "male", "age_group_id": 44}
+        ]
+
+    def test_a_bracket_keeps_its_own_age_group(self):
+        from src.scraper.assist_client import stage_brackets
+
+        stage = {
+            "competition_stage_categories": [
+                {
+                    "age_group_id": 44,
+                    "competition_brackets": [{"id": 1, "age_group_id": 43}],
+                }
+            ]
+        }
+        assert stage_brackets(stage)[0]["age_group_id"] == 43
+
+    def test_brackets_by_event_places_a_nested_fixture(self):
+        placed = brackets_by_event(NESTED)[5]
+        assert (placed.stage, placed.name, placed.age_group) == (
+            "Showcase",
+            "Group 1",
+            "U15",
+        )
+
+    async def test_a_nested_fixture_is_read(self):
+        _, matches = await _by_key(_source(NESTED))
+        assert matches["66319"].age_group == "U15"
+        assert matches["66319"].competition == "Fest - Showcase"
+        assert matches["66319"].source_division == "Group 1"
+
+    def test_the_index_sees_nested_brackets(self):
+        from src.scraper.assist_client import AssistIndex
+
+        index = AssistIndex.from_standings(KEY, NESTED)
+        assert index.bracket_ids[601] == ("Group 1", "U15")
+
+
+class TestSquadLeague:
+    """Fest 2026 states the side per squad, not per competition (SB-1851)."""
+
+    @pytest.mark.parametrize(
+        ("home", "away", "league"),
+        [
+            ("U15", "U15", "Homegrown"),
+            ("U15 AD", "U15 AD", "Academy"),
+            ("U15 AD", "U15", None),  # one message, one league: send none
+            ("U15B", "U15B", None),
+            (None, "U15", None),
+        ],
+    )
+    async def test_the_side_comes_from_the_squad_names(self, home, away, league):
+        payload = {
+            **FEST,
+            "competition_season": {
+                **FEST["competition_season"],
+                "events": [
+                    # GA Cup Qualifier: no HD/AD prefix to fall back on.
+                    _event(
+                        1,
+                        "50001",
+                        502,
+                        competition_id=2,
+                        home_squad_name=home,
+                        away_squad_name=away,
+                    )
+                ],
+            },
+        }
+        source = _source(payload)
+        matches = await source.fetch(["U15"], START, END)
+        assert matches[0].league == league
+        message = matches[0].to_message(CTX, now=NOW)
+        assert message.league == league
+
+    def test_the_squad_league_wins_over_the_competition_prefix(self):
+        match = TournamentMatch(
+            source_match_id="1",
+            age_group="U15",
+            home_team="A",
+            away_team="B",
+            kickoff_local=datetime(2026, 12, 5, 9, 30),
+            competition="HD Group Play",
+            league="Academy",
+        )
+        assert match.to_message(CTX, now=NOW).league == "Academy"
