@@ -40,6 +40,7 @@ from ..assist_client import (
     AssistEvent,
     AssistFeedError,
     AssistSchedule,
+    stage_brackets,
 )
 from ..modular11 import AGE_GROUP_IDS
 from .mapping import KNOWN_LABELS, collapse
@@ -87,7 +88,7 @@ def brackets_by_event(payload: dict) -> dict[int, AssistBracket]:
     ages = {age.get("id"): age.get("name") for age in season.get("age_groups") or []}
     brackets: dict[int, AssistBracket] = {}
     for stage in season.get("competition_season_stages") or []:
-        for bracket in stage.get("competition_brackets") or []:
+        for bracket in stage_brackets(stage):
             brackets[bracket.get("id")] = AssistBracket(
                 stage=stage.get("name"),
                 name=bracket.get("name"),

@@ -375,7 +375,7 @@ class AssistSchedule(BaseModel):
         brackets = {
             bracket.get("id")
             for st in _stages(season, stage)
-            for bracket in st.get("competition_brackets") or []
+            for bracket in stage_brackets(st)
         }
         competitions = {
             event.get("competition_id")
@@ -413,6 +413,24 @@ class AssistSchedule(BaseModel):
         return cls.model_validate(
             {"events": events, "synced_at": payload.get("synced_at")}
         )
+
+
+def stage_brackets(stage: dict) -> list[dict]:
+    """Every bracket of one v2 stage, at either level the feed puts them.
+
+    Most stages list ``competition_brackets`` directly. Some nest them one
+    level down, per age group, under ``competition_stage_categories`` (MLS
+    NEXT Fest 2026's Showcase, GA Cup Qualifier U15 and U16 Groups: 2,268 of
+    3,307 events, SB-1851). A nested bracket without its own
+    ``age_group_id`` takes its category's.
+    """
+    brackets = list(stage.get("competition_brackets") or [])
+    for category in stage.get("competition_stage_categories") or []:
+        for bracket in category.get("competition_brackets") or []:
+            if bracket.get("age_group_id") is None and not bracket.get("age_group"):
+                bracket = {**bracket, "age_group_id": category.get("age_group_id")}
+            brackets.append(bracket)
+    return brackets
 
 
 def _stages(season: dict, stage: str | None) -> list[dict]:
@@ -465,7 +483,7 @@ class AssistIndex(BaseModel):
             raw = [
                 bracket
                 for st in _stages(season, stage)
-                for bracket in st.get("competition_brackets") or []
+                for bracket in stage_brackets(st)
             ]
         else:
             raw = season.get("competition_brackets") or []

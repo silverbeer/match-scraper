@@ -296,7 +296,22 @@ the same `TournamentMatch` rows.
   also ends it, and there is a hard cap of 60 pages per age group.
 - The whole 2025 event is 101 requests, about four minutes.
 
-### `assist` — built, not yet exercised on a real tournament
+### `assist` — the source for Fest 2026
+
+Fest 2026 is on assist, key `mls-next-fest-allstate-homegrown-division` (the
+iframe on `mlssoccer.com/mlsnext/tournaments/fest/schedule-and-standings`,
+published 2026-11-28): 3,307 events, 2,495 with both clubs named.
+
+```bash
+uv run match-scraper-agent scrape-event --source assist \
+  --event mls-next-fest-allstate-homegrown-division --from 2026-12-01 --to 2026-12-14
+```
+
+Some of its stages (Showcase, GA Cup Qualifier U15, GA Cup Qualifier U16
+Groups) nest their brackets under `competition_stage_categories`, one per age
+group, and the brackets carry no `age_group_id` of their own.
+`stage_brackets()` in `src/scraper/assist_client.py` reads both levels;
+without it 2,268 events were dropped (SB-1851).
 
 `src/scraper/tournament/assist_event.py`, on the existing `AssistClient`.
 `--event` is the competition-season key (the `<key>` in

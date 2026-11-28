@@ -396,3 +396,82 @@ class TestSameOutputAsModular11:
         assert left.pop("external_match_id") == "40002"
         assert right.pop("external_match_id") == "m11-75-16416"
         assert left == right
+
+
+# MLS NEXT Fest 2026's real shape for its Showcase stage (SB-1851): brackets
+# one level down, per age group, under competition_stage_categories, and
+# without an age_group_id of their own.
+NESTED = {
+    **FEST,
+    "competition_season": {
+        **FEST["competition_season"],
+        "competitions": [
+            *FEST["competition_season"]["competitions"],
+            {"id": 3, "name": "Fest - Showcase"},
+        ],
+        "competition_season_stages": [
+            *FEST["competition_season"]["competition_season_stages"],
+            {
+                "id": 4,
+                "name": "Showcase",
+                "competition_stage_categories": [
+                    {
+                        "id": 33,
+                        "name": "U15",
+                        "age_group_id": 44,
+                        "competition_brackets": [
+                            {"id": 601, "name": "Group 1", "gender": "male"}
+                        ],
+                    }
+                ],
+            },
+        ],
+        "events": [
+            *FEST["competition_season"]["events"],
+            _event(5, "66319", 601, competition_id=3, completed=False),
+        ],
+    },
+}
+
+
+class TestNestedBrackets:
+    def test_stage_brackets_reads_both_levels(self):
+        from src.scraper.assist_client import stage_brackets
+
+        stage = NESTED["competition_season"]["competition_season_stages"][-1]
+        assert stage_brackets(stage) == [
+            {"id": 601, "name": "Group 1", "gender": "male", "age_group_id": 44}
+        ]
+
+    def test_a_bracket_keeps_its_own_age_group(self):
+        from src.scraper.assist_client import stage_brackets
+
+        stage = {
+            "competition_stage_categories": [
+                {
+                    "age_group_id": 44,
+                    "competition_brackets": [{"id": 1, "age_group_id": 43}],
+                }
+            ]
+        }
+        assert stage_brackets(stage)[0]["age_group_id"] == 43
+
+    def test_brackets_by_event_places_a_nested_fixture(self):
+        placed = brackets_by_event(NESTED)[5]
+        assert (placed.stage, placed.name, placed.age_group) == (
+            "Showcase",
+            "Group 1",
+            "U15",
+        )
+
+    async def test_a_nested_fixture_is_read(self):
+        _, matches = await _by_key(_source(NESTED))
+        assert matches["66319"].age_group == "U15"
+        assert matches["66319"].competition == "Fest - Showcase"
+        assert matches["66319"].source_division == "Group 1"
+
+    def test_the_index_sees_nested_brackets(self):
+        from src.scraper.assist_client import AssistIndex
+
+        index = AssistIndex.from_standings(KEY, NESTED)
+        assert index.bracket_ids[601] == ("Group 1", "U15")
