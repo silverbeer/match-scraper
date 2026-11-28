@@ -155,6 +155,7 @@ class TestParseRows:
             "source_division": "Playoff",
             "source_round_label": "Round of 16",
             "bracket_position": None,
+            "league": None,
         }
 
     def test_team_names_are_raw(self):

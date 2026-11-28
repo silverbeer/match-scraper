@@ -211,6 +211,7 @@ class AssistEventSource:
                     # round_number exists on the event, but whether it is a
                     # bracket slot is unknown — not sent until it is.
                     bracket_position=None,
+                    league=_squad_league(event),
                 )
             )
         return matches
@@ -234,6 +235,28 @@ class AssistEventSource:
             return
         self.save_raw.mkdir(parents=True, exist_ok=True)
         (self.save_raw / f"assist_{self.key}.json").write_text(json.dumps(payload))
+
+
+def _squad_league(event: AssistEvent) -> str | None:
+    """The side both squads play on, from their names, or None if they differ.
+
+    Fest 2026 names a squad ``U15 AD`` for Academy and ``U15`` for Homegrown,
+    and its competitions (``Fest - Showcase``) carry no ``HD``/``AD`` prefix.
+    missing-table needs the side to pick between a club's two same-named
+    teams (SB-1748); one message has one league, so a Homegrown-against-
+    Academy fixture sends none and MT places each name on its own.
+    """
+    sides = {_side(event.home_squad_name), _side(event.away_squad_name)}
+    return sides.pop() if len(sides) == 1 else None
+
+
+def _side(squad: str | None) -> str | None:
+    words = collapse(squad).split(" ")
+    if not _AGE.match(words[0]):
+        return None
+    if len(words) == 1:
+        return "Homegrown"
+    return "Academy" if words[1:] == ["AD"] else None
 
 
 def _squad_age(event: AssistEvent) -> str | None:
