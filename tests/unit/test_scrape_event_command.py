@@ -699,3 +699,113 @@ class TestFindings:
         assert result.exit_code == 10
         assert len(json.loads(result.stdout)) == 1
         assert "match 16416 could not be built" in result.stderr
+
+
+class TestAlerts:
+    """--alert: a failed run or a finding reaches Telegram, once a day (SB-1878)."""
+
+    @pytest.fixture
+    def sent(self, monkeypatch, tmp_path):
+        monkeypatch.setenv(
+            "AGENT_EVENT_ALERT_STATE_PATH", str(tmp_path / "event-alerts.json")
+        )
+        messages: list[str] = []
+
+        def fake_send(settings, message, *, subject):
+            messages.append(message)
+            return True
+
+        monkeypatch.setattr(cli, "_send_telegram_message", fake_send)
+        return messages
+
+    def test_a_clean_run_sends_nothing(self, use_source, sent):
+        use_source(FakeSource([_match()]))
+        result = _run("--event", "75", "--alert")
+        assert result.exit_code == 0, result.output
+        assert sent == []
+
+    def test_without_alert_a_finding_sends_nothing(self, use_source, sent):
+        use_source(FakeSource([_match()], unmapped={"stage 'X'": 3}))
+        assert _run("--event", "75").exit_code == 10
+        assert sent == []
+
+    def test_a_finding_is_sent_once_a_day(self, use_source, sent):
+        source = FakeSource([_match()], unmapped={"stage 'X'": 3})
+        source.checks = {"finished fixture with no score": 2}
+        use_source(source)
+
+        assert _run("--event", "75", "--alert").exit_code == 10
+        assert _run("--event", "75", "--alert").exit_code == 10
+
+        assert len(sent) == 1
+        assert "stage 'X'" in sent[0]
+        assert "finished fixture with no score" in sent[0]
+
+    def test_a_new_finding_is_sent_the_same_day(self, use_source, sent):
+        use_source(FakeSource([_match()], unmapped={"stage 'X'": 1}))
+        _run("--event", "75", "--alert")
+        use_source(FakeSource([_match()], unmapped={"stage 'Y'": 1}))
+        _run("--event", "75", "--alert")
+
+        assert len(sent) == 2
+        assert "stage 'Y'" in sent[1] and "stage 'X'" not in sent[1]
+
+    def test_an_unreadable_feed_is_sent_as_a_failure(self, use_source, sent):
+        reason = "feed could not be read: KeyError: 'events'"
+        use_source(FakeSource([], failures={"U15": reason, "U16": reason}))
+
+        result = _run("--event", "75", "--alert")
+
+        assert result.exit_code == 1
+        assert len(sent) == 1
+        assert "failed" in sent[0]
+        assert sent[0].count("KeyError") == 1  # one line, not one per age
+
+    def test_an_unreachable_broker_is_sent(self, use_source, sent):
+        FakeQueue.reachable = False
+        use_source(FakeSource([_match()]))
+
+        result = _run("--event", "75", "--tournament-id", "12", "--submit", "--alert")
+
+        assert result.exit_code == 1
+        assert len(sent) == 1
+        assert "broker unreachable" in sent[0]
+
+    def test_a_send_that_fails_is_tried_again(self, use_source, monkeypatch, tmp_path):
+        monkeypatch.setenv(
+            "AGENT_EVENT_ALERT_STATE_PATH", str(tmp_path / "event-alerts.json")
+        )
+        results = iter([False, True])
+        calls: list[str] = []
+
+        def flaky(settings, message, *, subject):
+            calls.append(message)
+            return next(results)
+
+        monkeypatch.setattr(cli, "_send_telegram_message", flaky)
+        use_source(FakeSource([_match()], unmapped={"stage 'X'": 1}))
+        _run("--event", "75", "--alert")
+        _run("--event", "75", "--alert")
+        assert len(calls) == 2
+
+
+class TestFeedChecksAndUndecided:
+    def test_a_failed_feed_check_is_a_finding(self, use_source):
+        source = FakeSource([_match()])
+        source.checks = {"fixture with no field": 4}
+        use_source(source)
+
+        result = _run("--event", "75")
+
+        assert result.exit_code == 10
+        assert "fixture with no field" in result.output
+
+    def test_undecided_fixtures_are_a_count_not_a_finding(self, use_source):
+        source = FakeSource([_match()])
+        source.undecided = 812
+        use_source(source)
+
+        result = _run("--event", "75")
+
+        assert result.exit_code == 0, result.output
+        assert "opponent not decided: 812" in result.output

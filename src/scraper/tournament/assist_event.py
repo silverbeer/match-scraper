@@ -112,6 +112,15 @@ ASSIST_STAGES: dict[str, AssistStage] = {
     ),
 }
 
+# Fixtures with no bracket at all, by the feed's competition name. Fest 2026's
+# 14 U15 games on 12-11 sit in no bracket; the official site calls them
+# "GA Cup Qualifier U15 Crossover" (SB-1878).
+ASSIST_BRACKETLESS: dict[str, AssistStage] = {
+    "fest - ga cup qualifier": AssistStage(
+        competition="GA Cup Qualifier", round_key="crossover"
+    ),
+}
+
 # knockout_level -> round key: the number of rounds still to come.
 KNOCKOUT_LEVEL_ROUNDS: dict[int, str] = {
     0: "final",
@@ -192,6 +201,11 @@ class AssistEventSource:
         self._client = client
         self.failures: dict[str, str] = {}
         self.unmapped: dict[str, int] = {}
+        # Fixtures whose teams are not decided yet: expected before a knockout
+        # round, so a count for the summary, never a finding (SB-1878).
+        self.undecided = 0
+        # Feed-shape checks: what a changed feed would look like (SB-1878).
+        self.checks: dict[str, int] = {}
 
     async def fetch(
         self, age_groups: Sequence[str], start: date, end: date
@@ -199,6 +213,8 @@ class AssistEventSource:
         """Every match for ``age_groups``; a feed that cannot be read fails them all."""
         self.failures = {}
         self.unmapped = {}
+        self.undecided = 0
+        self.checks = {}
         client = self._client or AssistClient()
         try:
             payload = await client._standings_doc(self.key)
@@ -212,14 +228,27 @@ class AssistEventSource:
         except AssistFeedError as exc:
             self.failures = dict.fromkeys(age_groups, str(exc))
             return []
+        except Exception as exc:  # a reshaped document, not an outage
+            self.failures = dict.fromkeys(
+                age_groups, f"feed could not be read: {type(exc).__name__}: {exc}"
+            )
+            return []
         finally:
             if self._client is None:
                 await client.aclose()
 
         self._save(payload)
-        return self.tournament_matches(
-            schedule.events, brackets_by_event(payload), age_groups, start, end
-        )
+        if not schedule.events:
+            self._check("feed lists no fixtures at all")
+        try:
+            return self.tournament_matches(
+                schedule.events, brackets_by_event(payload), age_groups, start, end
+            )
+        except Exception as exc:  # a reshaped fixture: fail loudly, never crash
+            self.failures = dict.fromkeys(
+                age_groups, f"fixtures could not be read: {type(exc).__name__}: {exc}"
+            )
+            return []
 
     def tournament_matches(
         self,
@@ -252,8 +281,18 @@ class AssistEventSource:
             home = event.home_organisation.name if event.home_organisation else None
             away = event.away_organisation.name if event.away_organisation else None
             if not home or not away:
-                self._count("fixture with no club name")
+                if event.home_squad_id is None or event.away_squad_id is None:
+                    self.undecided += 1  # a knockout slot waiting on a result
+                else:
+                    # Both squads named, yet no club: the club lookup broke.
+                    self._check("fixture with squads but no club name")
                 continue
+            if event.completed and (
+                event.home_score is None or event.away_score is None
+            ):
+                self._check("finished fixture with no score")
+            if event.event_location is None:
+                self._check("fixture with no field")
 
             label = stage_round_label(bracket.stage)
             filed = self._stage_filing(event, bracket)
@@ -302,7 +341,11 @@ class AssistEventSource:
         is missing or unknown keeps its competition and sends no round, and
         is counted, rather than being guessed into one.
         """
-        stage = ASSIST_STAGES.get(collapse(bracket.stage).lower())
+        if bracket.stage is None and bracket.name is None:
+            competition_name = event.competition.name if event.competition else None
+            stage = ASSIST_BRACKETLESS.get(collapse(competition_name).lower())
+        else:
+            stage = ASSIST_STAGES.get(collapse(bracket.stage).lower())
         if stage is None:
             return None
         bracket_name = collapse(bracket.name) or None
@@ -330,6 +373,9 @@ class AssistEventSource:
         # No zone on the event: the tournament's venue zone, not UTC.
         local = aware.astimezone(ZoneInfo(self.timezone_name))
         return aware, local.replace(tzinfo=None)
+
+    def _check(self, what: str) -> None:
+        self.checks[what] = self.checks.get(what, 0) + 1
 
     def _count(self, what: str) -> None:
         self.unmapped[what] = self.unmapped.get(what, 0) + 1
