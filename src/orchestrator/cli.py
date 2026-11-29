@@ -1486,6 +1486,14 @@ def scrape_event(
         Path | None,
         typer.Option("--save-raw", help="Directory to keep every fetched page in"),
     ] = None,
+    alert: Annotated[
+        bool,
+        typer.Option(
+            "--alert",
+            help="Send a Telegram alert for a failed run or a finding, each "
+            "distinct problem at most once a day. For the scheduled jobs.",
+        ),
+    ] = False,
 ) -> None:
     """Scrape a tournament event for every age group and send it to missing-table.
 
@@ -1500,9 +1508,10 @@ def scrape_event(
 
     Exit codes: 0 clean; 10 ran, with findings (an age group failed, a match
     could not be built or published, rows could not be read, or the feed
-    carried values the mapping does not know); 1 could not run — bad
-    arguments, nothing could be fetched, the broker is unreachable, or
-    nothing could be published.
+    carried values the mapping does not know, or failed a feed check); 1
+    could not run — bad arguments, nothing could be fetched, the broker is
+    unreachable, or nothing could be published. With --alert, every exit but
+    bad arguments also sends what went wrong, once a day per problem.
     """
     import asyncio
     from datetime import date, datetime
@@ -1603,6 +1612,10 @@ def scrape_event(
         # for anything.
         if not queue_client.check_connection():
             typer.echo("Broker unreachable: nothing fetched or published.", err=True)
+            if alert:
+                _alert_event_problems(
+                    settings, event, ["broker unreachable: nothing sent"], failed=True
+                )
             raise typer.Exit(code=1)
 
     event_source = _event_source(
@@ -1621,6 +1634,8 @@ def scrape_event(
     # missing-table has a real team row called TBD: sent, it would be filed
     # on that row. It is skipped, and sent once the feed names the teams.
     placeholders = sum(1 for m in matches if not m.teams_known())
+    # The assist reader drops a fixture with no clubs before it is a match.
+    placeholders += getattr(event_source, "undecided", 0)
     matches = [m for m in matches if m.teams_known()]
     context = context.model_copy(update={"id_prefix": event_source.id_prefix})
 
@@ -1643,6 +1658,8 @@ def scrape_event(
     summary = _event_summary(matches, messages)
     for what, count in event_source.unmapped.items():
         summary["unmapped"][what] = summary["unmapped"].get(what, 0) + count
+    # Feed-shape checks the source ran (SB-1878): findings, like unmapped.
+    summary["checks"] = dict(getattr(event_source, "checks", {}))
 
     if json_output:
         import json
@@ -1674,6 +1691,10 @@ def scrape_event(
             say(f"  {count:>5}  {what}")
     else:
         say("Unmapped values: none")
+    if summary["checks"]:
+        say("Feed checks failed (fixtures carrying each):")
+        for what, count in summary["checks"].items():
+            say(f"  {count:>5}  {what}")
     if placeholders:
         say(f"skipped: opponent not decided: {placeholders}")
     if invalid:
@@ -1690,12 +1711,65 @@ def scrape_event(
 
     # An outage is not a finding: nothing read, or nothing published, is
     # "could not run", so a scheduled job that shrugs at 10 still fails.
-    if event_source.failures and not fetched:
+    failed = bool(event_source.failures and not fetched) or bool(
+        errors and not submitted
+    )
+    if alert:
+        problems = [
+            f"feed: {reason}" for reason in sorted(set(event_source.failures.values()))
+        ]
+        problems += [f"feed check: {what}" for what in summary["checks"]]
+        problems += [f"unmapped: {what}" for what in summary["unmapped"]]
+        if invalid:
+            problems.append("matches that could not be built")
+        if errors:
+            problems.append("matches that could not be published")
+        _alert_event_problems(settings, event, problems, failed=failed)
+    if failed:
         raise typer.Exit(code=1)
-    if errors and not submitted:
-        raise typer.Exit(code=1)
-    if event_source.failures or invalid or errors or summary["unmapped"]:
+    if (
+        event_source.failures
+        or invalid
+        or errors
+        or summary["unmapped"]
+        or summary["checks"]
+    ):
         raise typer.Exit(code=10)
+
+
+def _alert_event_problems(
+    settings: AgentSettings, event: str, problems: list[str], *, failed: bool
+) -> None:
+    """Telegram the problems not yet alerted today; one message (SB-1878).
+
+    Keyed by the problem text, never by its count, so the same finding on
+    every half-hourly run is one message a day, and a new one is sent at once.
+    A send that fails leaves them unmarked, to be tried again next run.
+    """
+    from datetime import date
+
+    from telegram_notify import escape
+
+    from src.orchestrator.alert_state import mark_alerted, unalerted
+
+    if not problems:
+        return
+    path = settings.event_alert_state_path
+    today = date.today()
+    pending = unalerted(
+        [{"kind": f"event:{event}", "raw_name": p} for p in problems], path, today
+    )
+    if not pending:
+        typer.echo("alert: every problem already alerted today", err=True)
+        return
+    title = "Fest scrape failed" if failed else "Fest scrape: new findings"
+    lines = [f"🚨 *{escape(title)}*" if failed else f"⚠️ *{escape(title)}*", ""]
+    lines += [escape(f"• {p['raw_name']}") for p in pending]
+    lines += ["", escape(f"Event {event}. See the job log for counts.")]
+    if _send_telegram_message(
+        settings, "\n".join(lines), subject=f"[match-scraper-agent] {title}"
+    ):
+        mark_alerted(pending, path, today)
 
 
 def _send_telegram_processor_report(

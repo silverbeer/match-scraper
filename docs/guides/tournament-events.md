@@ -184,6 +184,34 @@ login page) fails the age group, and so does a full page of 25 with no
 paginator. Rows the parser cannot read, and score cells that are neither a
 score nor `TBD`, are counted under "Unmapped values".
 
+### Feed checks and alerts (SB-1878)
+
+The assist feed is undocumented, so the reader checks what a changed feed
+would look like. Each failure is printed under "Feed checks failed" and is a
+finding (exit `10`):
+
+| Check | What it would mean |
+|---|---|
+| `fixture with squads but no club name` | the club lookup (`organisations`) changed |
+| `finished fixture with no score` | the score fields changed |
+| `fixture with no field` | the venue lookup (`event_locations`) changed |
+| `feed lists no fixtures at all` | `events` moved or emptied |
+
+A document or fixture that cannot be parsed at all fails every age group
+(`feed could not be read: …`), so the run exits `1` instead of crashing.
+
+Fixtures whose teams are not decided yet (no squad on a side: a knockout
+slot waiting on a result) are **not** a finding. They are counted as
+`skipped: opponent not decided: N`. Before SB-1878 they counted as unmapped,
+so every Fest run exited `10`.
+
+`--alert` sends a failed run (`1`) or a finding (`10`) to Telegram, one
+message naming each problem. Each problem is sent at most once a day: the
+record is `AGENT_EVENT_ALERT_STATE_PATH`
+(`/data/agent-state/event-alerts-sent.json` on the agent-state PVC). A new
+problem is sent at once; a send that fails is tried again next run. Both Fest
+CronJobs pass `--alert`.
+
 ## Re-running
 
 Re-running is the design, not an accident. Every match keeps the same
@@ -334,6 +362,7 @@ How a stage becomes a round. Fest 2026's stages are listed by name in
 | GA Cup Qualifier U15, U16 Groups | `GA Cup Qualifier` | `group_stage` | `Group A` … |
 | GA Cup Qualifier U16 | `GA Cup Qualifier Bracket A` … | from `knockout_level` | — |
 | GA Cup Qualifier U16 Placement | `GA Cup Qualifier` | `placement_final` | — |
+| *(no bracket)*, competition `Fest - GA Cup Qualifier` | `GA Cup Qualifier` | `crossover` | — |
 | GA Cup Showcase | `GA Cup Showcase Bracket A` … | `showcase` | — |
 | Pro Player Pathway | `Pro Player Pathway` | `showcase` | — |
 | Best of East/West | `Best of East/West` | `showcase` | — |
@@ -348,8 +377,9 @@ composes `GA Cup Qualifier · Group C` from competition plus group.
 Any stage not listed, and not named like a known label, sends no round and is
 reported as `stage '<name>'` under "Unmapped values"; a knockout fixture with
 no level is reported as `knockout level None in stage '<name>'`. Neither is
-guessed. 14 U15 GA Cup Qualifier fixtures on 12-11 have no bracket at all in
-the feed, so they carry no stage and no round. No bracket position is sent,
+guessed. The 14 U15 GA Cup Qualifier fixtures on 12-11 have no bracket at
+all in the feed; the official site calls them the U15 Crossover, so a
+bracketless fixture is placed by its competition (`ASSIST_BRACKETLESS`). No bracket position is sent,
 so there is no round order.
 
 ## Capturing fixtures
@@ -377,10 +407,11 @@ shipped with `suspend: true`**:
 | CronJob | Schedule | Reads |
 |---|---|---|
 | `fest-scores` | `15,45 8-22 2-13 12 *` | yesterday through tomorrow |
-| `fest-sweep` | `0 3 1-15 12 *` | the whole event; sends Telegram on exit `10` |
+| `fest-sweep` | `0 3 1-15 12 *` | the whole event |
 
-Exit `10` is logged and the Job succeeds; any other non-zero exit — an outage
-is `1` — fails the Job. `fest-scores` also stops, without running the scrape,
+Both run with `--alert` and mount the agent-state PVC for its once-a-day
+record. Exit `10` is logged and the Job succeeds; any other non-zero exit
+(an outage is `1`) fails the Job, after `--alert` has sent it. `fest-scores` also stops, without running the scrape,
 if it cannot work out its date window: with no dates the command would read
 the whole season.
 

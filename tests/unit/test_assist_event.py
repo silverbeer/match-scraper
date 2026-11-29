@@ -649,3 +649,128 @@ class TestFestStages:
         keys = set(assist_event.KNOCKOUT_LEVEL_ROUNDS.values())
         keys |= {s.round_key for s in assist_event.ASSIST_STAGES.values()} - {None}
         assert keys <= MT_ROUND_KEYS
+
+    async def test_a_bracketless_ga_cup_fixture_is_the_crossover(self):
+        payload = _stages_payload(
+            [_stage(42, "GA Cup Qualifier U15", "ranking", [(702, "Group C")])],
+            [
+                _event(2, "65355", 702, competition_id=4),
+                _event(9, "66385", None, competition_id=4),
+            ],
+        )
+        source, matches = await _by_key(_source(payload), ages=["U15"])
+        message = matches["66385"].to_message(CTX, now=NOW)
+        assert (message.competition, message.tournament_round) == (
+            "GA Cup Qualifier",
+            "crossover",
+        )
+        assert source.unmapped == {}
+
+    async def test_another_bracketless_fixture_still_sends_no_round(self):
+        payload = _stages_payload(
+            [_stage(40, "AD Cup", "knockout", [(703, "Bracket A")])],
+            [
+                _event(3, "66003", 703, competition_id=5, knockout_level=3),
+                _event(9, "66386", None, competition_id=5),
+            ],
+        )
+        _, matches = await _by_key(_source(payload), ages=["U15"])
+        assert matches["66386"].to_message(CTX, now=NOW).tournament_round is None
+
+
+def _with_events(*events, **season) -> dict:
+    return {
+        **FEST,
+        "competition_season": {
+            **FEST["competition_season"],
+            **season,
+            "events": list(events),
+        },
+    }
+
+
+class TestFeedChecks:
+    """What a changed feed would look like is a finding, never silence (SB-1878)."""
+
+    async def test_an_undecided_fixture_is_counted_not_reported(self):
+        source = _source(
+            _with_events(
+                _event(
+                    1,
+                    "1",
+                    501,
+                    home_squad_id=None,
+                    away_squad_id=None,
+                    home_organisation_id=None,
+                    away_organisation_id=None,
+                    home_squad_name="U13",
+                    away_squad_name="U13",
+                )
+            )
+        )
+        assert await source.fetch(ALL_AGES, START, END) == []
+        assert source.undecided == 1
+        assert source.unmapped == {} and source.checks == {}
+
+    async def test_squads_without_a_club_is_a_check(self):
+        source = _source(
+            _with_events(
+                _event(1, "1", 501, away_organisation_id=999, home_squad_name="U13")
+            )
+        )
+        await source.fetch(ALL_AGES, START, END)
+        assert source.checks == {"fixture with squads but no club name": 1}
+        assert source.undecided == 0
+
+    async def test_a_finished_fixture_without_a_score_is_a_check(self):
+        source = _source(
+            _with_events(
+                _event(
+                    1,
+                    "1",
+                    501,
+                    home_squad_name="U13",
+                    away_squad_name="U13",
+                    home_score=None,
+                    away_score=None,
+                )
+            )
+        )
+        matches = await source.fetch(ALL_AGES, START, END)
+        assert len(matches) == 1  # still sent, with no score
+        assert source.checks == {"finished fixture with no score": 1}
+
+    async def test_a_fixture_without_a_field_is_a_check(self):
+        source = _source(
+            _with_events(
+                _event(
+                    1,
+                    "1",
+                    501,
+                    home_squad_name="U13",
+                    away_squad_name="U13",
+                    event_location_id=None,
+                )
+            )
+        )
+        await source.fetch(ALL_AGES, START, END)
+        assert source.checks == {"fixture with no field": 1}
+
+    async def test_a_feed_with_no_fixtures_is_a_check(self):
+        source = _source(_with_events())
+        assert await source.fetch(ALL_AGES, START, END) == []
+        assert source.checks == {"feed lists no fixtures at all": 1}
+
+    async def test_a_reshaped_fixture_fails_every_age_instead_of_crashing(self):
+        broken = _event(1, "1", 501)
+        del broken["start_time"]  # game_key-less rows are skipped on purpose
+        source = _source(_with_events(broken))
+
+        assert await source.fetch(["U13", "U15"], START, END) == []
+        assert set(source.failures) == {"U13", "U15"}
+        assert "could not be read" in source.failures["U15"]
+
+    async def test_the_real_fest_fixtures_pass_every_check(self):
+        source = _source(FEST)
+        await source.fetch(ALL_AGES, START, END)
+        assert source.checks == {}

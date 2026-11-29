@@ -79,13 +79,15 @@ spec:
                     echo "fest: could not work out the date window"; exit 1
                   fi
                   code=0
+                  # --alert: a failed run or a finding goes to Telegram, each
+                  # distinct problem once a day (SB-1878), so an outage is
+                  # heard within half an hour and repeats stay quiet.
                   uv run match-scraper-agent scrape-event --env prod --submit \
-                    --from "$1" --to "$2" || code=$?
+                    --alert --from "$1" --to "$2" || code=$?
                   # 10 is "ran, with findings" — an outcome, not a crash, the
-                  # same convention as the score canary. The nightly sweep is
-                  # the one that reports findings; twice an hour would be
-                  # noise. An outage is not 10: nothing fetched, a broker that
-                  # is down or nothing published exits 1 and fails the Job.
+                  # same convention as the score canary. An outage is not 10:
+                  # nothing fetched, a broker that is down or nothing
+                  # published exits 1 and fails the Job.
                   case "$code" in
                     0)  echo "fest: scores sent" ;;
                     10) echo "fest: ran with findings (see the summary above)" ;;
@@ -96,6 +98,10 @@ spec:
                     name: match-scraper-agent-config
                 - secretRef:
                     name: match-scraper-agent-secret
+              # For --alert's once-a-day record (event-alerts-sent.json).
+              volumeMounts:
+                - name: agent-state
+                  mountPath: /data/agent-state
               resources:
                 # HTML over HTTP, no browser.
                 requests:
@@ -104,6 +110,10 @@ spec:
                 limits:
                   cpu: "250m"
                   memory: 512Mi
+          volumes:
+            - name: agent-state
+              persistentVolumeClaim:
+                claimName: agent-state
 ---
 apiVersion: batch/v1
 kind: CronJob
@@ -137,13 +147,12 @@ spec:
                 - |
                   set -eu
                   code=0
-                  uv run match-scraper-agent scrape-event --env prod --submit || code=$?
+                  # --alert names each problem itself, once a day (SB-1878).
+                  uv run match-scraper-agent scrape-event --env prod --submit \
+                    --alert || code=$?
                   case "$code" in
                     0)  echo "fest sweep: clean" ;;
-                    10) echo "fest sweep: ran with findings"
-                        uv run match-scraper-agent notify --env prod \
-                          --icon "⚠️" --title "Fest scrape" \
-                          --text "The nightly Fest sweep ran with findings: an age group failed, a match could not be sent, or the feed has a competition, division or round the mapping does not know. See the fest-sweep job log." ;;
+                    10) echo "fest sweep: ran with findings (alerted)" ;;
                     *)  echo "fest sweep: unexpected exit $code"; exit "$code" ;;
                   esac
               envFrom:
@@ -151,6 +160,10 @@ spec:
                     name: match-scraper-agent-config
                 - secretRef:
                     name: match-scraper-agent-secret
+              # For --alert's once-a-day record (event-alerts-sent.json).
+              volumeMounts:
+                - name: agent-state
+                  mountPath: /data/agent-state
               resources:
                 requests:
                   cpu: 50m
@@ -158,3 +171,7 @@ spec:
                 limits:
                   cpu: "250m"
                   memory: 512Mi
+          volumes:
+            - name: agent-state
+              persistentVolumeClaim:
+                claimName: agent-state
