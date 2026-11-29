@@ -19,6 +19,10 @@ round label only when it is a label the mapping already knows, or is listed in
 counted in ``unmapped`` — it is never guessed into a round. Bracket names go
 through the mapping's division rules unchanged, which report what they do not
 recognise the same way.
+
+Fest 2026 settled the names for its own stages: :data:`ASSIST_STAGES` lists
+each with the competition, round and group it files under, a knockout round
+coming from the fixture's ``knockout_level`` (SB-1871).
 """
 
 from __future__ import annotations
@@ -48,9 +52,71 @@ from .mapping import KNOWN_LABELS, collapse
 logger = get_logger()
 
 # Stage name (lower-cased, spaces collapsed) -> the round label it means.
-# Empty until a tournament feed shows what the platform calls its stages; a
-# stage that is not here and is not already a known label is reported.
+# A stage that is not here, not in ASSIST_STAGES and not already a known
+# label is reported.
 ASSIST_STAGE_LABELS: dict[str, str] = {}
+
+
+class AssistStage(BaseModel):
+    """What one named assist stage is filed as in missing-table (SB-1871)."""
+
+    competition: str = Field(..., description="Competition to send")
+    round_key: str | None = Field(
+        default=None,
+        description="Round key for every fixture; None means a knockout "
+        "stage, whose round comes from each fixture's knockout_level",
+    )
+    group: bool = Field(
+        default=False, description="The bracket name is the group (group_stage)"
+    )
+    bracket_in_competition: bool = Field(
+        default=False,
+        description="Several brackets per age: the bracket name is appended to "
+        "the competition, so missing-table files each bracket on its own",
+    )
+
+
+# Read off Fest 2026 (mls-next-fest-allstate-homegrown-division) on
+# 2026-11-28. The plain "Showcase" stage is not here: its "Showcase" label
+# already maps, and 2,203 matches are filed under it.
+ASSIST_STAGES: dict[str, AssistStage] = {
+    "showcase h2h": AssistStage(competition="Showcase H2H", round_key="showcase"),
+    "showcase consolation": AssistStage(
+        competition="Showcase Consolation", round_key="consolation"
+    ),
+    "ad cup": AssistStage(competition="AD Cup", bracket_in_competition=True),
+    "ad cup showcase": AssistStage(competition="AD Cup Showcase", round_key="showcase"),
+    "ga cup qualifier u15": AssistStage(
+        competition="GA Cup Qualifier", round_key="group_stage", group=True
+    ),
+    "ga cup qualifier u16 groups": AssistStage(
+        competition="GA Cup Qualifier", round_key="group_stage", group=True
+    ),
+    "ga cup qualifier u16": AssistStage(
+        competition="GA Cup Qualifier", bracket_in_competition=True
+    ),
+    "ga cup qualifier u16 placement": AssistStage(
+        competition="GA Cup Qualifier", round_key="placement_final"
+    ),
+    "ga cup showcase": AssistStage(
+        competition="GA Cup Showcase", round_key="showcase", bracket_in_competition=True
+    ),
+    "pro player pathway": AssistStage(
+        competition="Pro Player Pathway", round_key="showcase"
+    ),
+    "best of east/west": AssistStage(
+        competition="Best of East/West", round_key="showcase"
+    ),
+}
+
+# knockout_level -> round key: the number of rounds still to come.
+KNOCKOUT_LEVEL_ROUNDS: dict[int, str] = {
+    0: "final",
+    1: "semifinal",
+    2: "quarterfinal",
+    3: "round_of_16",
+    4: "round_of_32",
+}
 
 _KNOWN_LABELS_BY_LOWER = {label.lower(): label for label in KNOWN_LABELS}
 _AGE = re.compile(r"^U\d{2}\b")
@@ -187,8 +253,14 @@ class AssistEventSource:
                 continue
 
             label = stage_round_label(bracket.stage)
-            if bracket.stage and label is None:
+            filed = self._stage_filing(event, bracket)
+            if bracket.stage and label is None and filed is None:
                 self._count(f"stage {collapse(bracket.stage)!r}")
+            competition, round_key, group = filed or (
+                event.competition.name if event.competition else None,
+                None,
+                None,
+            )
             home_pens, away_pens = event.shootout()
             matches.append(
                 TournamentMatch(
@@ -205,16 +277,45 @@ class AssistEventSource:
                     away_score=event.away_score,
                     home_penalty_score=home_pens,
                     away_penalty_score=away_pens,
-                    competition=event.competition.name if event.competition else None,
+                    competition=competition,
                     source_division=bracket.name,
                     source_round_label=label,
                     # round_number exists on the event, but whether it is a
                     # bracket slot is unknown — not sent until it is.
                     bracket_position=None,
                     league=_squad_league(event),
+                    round_key=round_key,
+                    group=group,
                 )
             )
         return matches
+
+    def _stage_filing(
+        self, event: AssistEvent, bracket: AssistBracket
+    ) -> tuple[str, str | None, str | None] | None:
+        """``(competition, round key, group)`` for a stage in ASSIST_STAGES.
+
+        None for a stage that is not listed. A knockout fixture whose level
+        is missing or unknown keeps its competition and sends no round, and
+        is counted, rather than being guessed into one.
+        """
+        stage = ASSIST_STAGES.get(collapse(bracket.stage).lower())
+        if stage is None:
+            return None
+        bracket_name = collapse(bracket.name) or None
+        competition = stage.competition
+        if stage.bracket_in_competition and bracket_name:
+            competition = f"{competition} {bracket_name}"
+        round_key = stage.round_key
+        if round_key is None:
+            round_key = KNOCKOUT_LEVEL_ROUNDS.get(event.knockout_level)  # type: ignore[arg-type]
+            if round_key is None:
+                self._count(
+                    f"knockout level {event.knockout_level!r} "
+                    f"in stage {collapse(bracket.stage)!r}"
+                )
+        group = bracket_name if stage.group else None
+        return competition, round_key, group
 
     def _kickoff(self, event: AssistEvent) -> tuple[datetime, datetime]:
         """``(instant in UTC, venue wall clock)`` for one event."""

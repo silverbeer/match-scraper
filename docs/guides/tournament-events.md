@@ -321,18 +321,36 @@ What it reads is certain, because the league documents already carry it: match
 id (`game_key`), exact kick-off (`start_time` UTC and `local_timezone`), clubs,
 venue, score, shootout, competition name, and each fixture's bracket and stage.
 
-What is **not** known is what a tournament's stages and brackets will be
-called, because no tournament has been published on that platform. That is one
-function, `stage_round_label`: a stage name becomes a round label only if it is
-already a label in the table above or is listed in `ASSIST_STAGE_LABELS`
-(empty today). Any other stage sends no label and is reported as
-`stage '<name>'` under "Unmapped values". Bracket names go through the same
-division rules as modular11's.
+How a stage becomes a round. Fest 2026's stages are listed by name in
+`ASSIST_STAGES` (SB-1871), each with the competition to send and its round:
 
-**To finish it once a real feed exists:** dry-run it, read "Unmapped values",
-add each stage name to `ASSIST_STAGE_LABELS`, and — if brackets turn out not to
-be bare group letters — extend the division rules in `mapping.py`. The event's
-`round_number` is not sent as a round order until it is known to be one.
+| Stage | Sent as competition | Round | Group |
+|---|---|---|---|
+| Showcase | `Fest - Showcase` (the feed's) | `showcase`, via its label | — |
+| Showcase H2H | `Showcase H2H` | `showcase` | — |
+| Showcase Consolation | `Showcase Consolation` | `consolation` | — |
+| AD Cup | `AD Cup Bracket A` … | from `knockout_level` | — |
+| AD Cup Showcase | `AD Cup Showcase` | `showcase` | — |
+| GA Cup Qualifier U15, U16 Groups | `GA Cup Qualifier` | `group_stage` | `Group A` … |
+| GA Cup Qualifier U16 | `GA Cup Qualifier Bracket A` … | from `knockout_level` | — |
+| GA Cup Qualifier U16 Placement | `GA Cup Qualifier` | `placement_final` | — |
+| GA Cup Showcase | `GA Cup Showcase Bracket A` … | `showcase` | — |
+| Pro Player Pathway | `Pro Player Pathway` | `showcase` | — |
+| Best of East/West | `Best of East/West` | `showcase` | — |
+
+A knockout fixture's `knockout_level` counts the rounds still to come: `0`
+final, `1` semifinal, `2` quarterfinal, `3` round of 16, `4` round of 32. A
+stage with several brackets per age puts the bracket in the competition,
+because missing-table files a knockout round under the competition alone, and
+two brackets' finals would otherwise land on one bracket. missing-table
+composes `GA Cup Qualifier · Group C` from competition plus group.
+
+Any stage not listed, and not named like a known label, sends no round and is
+reported as `stage '<name>'` under "Unmapped values"; a knockout fixture with
+no level is reported as `knockout level None in stage '<name>'`. Neither is
+guessed. 14 U15 GA Cup Qualifier fixtures on 12-11 have no bracket at all in
+the feed, so they carry no stage and no round. No bracket position is sent,
+so there is no round order.
 
 ## Capturing fixtures
 

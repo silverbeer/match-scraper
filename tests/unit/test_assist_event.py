@@ -209,6 +209,8 @@ class TestFetch:
             "bracket_position": None,
             # Both squads are named bare "U15": Homegrown.
             "league": "Homegrown",
+            "round_key": None,
+            "group": None,
         }
 
     async def test_group_and_round_come_from_bracket_and_stage(self):
@@ -530,3 +532,119 @@ class TestSquadLeague:
             league="Academy",
         )
         assert match.to_message(CTX, now=NOW).league == "Academy"
+
+
+def _stages_payload(stages: list[dict], events: list[dict]) -> dict:
+    return {
+        **FEST,
+        "competition_season": {
+            **FEST["competition_season"],
+            "competitions": [
+                *FEST["competition_season"]["competitions"],
+                {"id": 4, "name": "Fest - GA Cup Qualifier"},
+                {"id": 5, "name": "Fest - AD Cup"},
+                {"id": 6, "name": "Fest - Showcase"},
+            ],
+            "competition_season_stages": stages,
+            "events": events,
+        },
+    }
+
+
+def _stage(stage_id, name, fmt, brackets) -> dict:
+    return {
+        "id": stage_id,
+        "name": name,
+        "format": fmt,
+        "competition_stage_categories": [
+            {
+                "id": stage_id * 10,
+                "name": "U15",
+                "age_group_id": 44,
+                "competition_brackets": [
+                    {"id": bid, "name": bname, "gender": "male"}
+                    for bid, bname in brackets
+                ],
+            }
+        ],
+    }
+
+
+# Fest 2026's other stages, as the feed names them on 2026-11-28 (SB-1871).
+FEST_STAGES = _stages_payload(
+    [
+        _stage(37, "Showcase", "group_play", [(701, "Group 12")]),
+        _stage(42, "GA Cup Qualifier U15", "ranking", [(702, "Group C")]),
+        _stage(40, "AD Cup", "knockout", [(703, "Bracket A"), (704, "Bracket B")]),
+        _stage(39, "Showcase Consolation", "ranking", [(705, "Showcase Consolation")]),
+        _stage(48, "Pro Player Pathway", "ranking", [(706, "Pro Player Pathway")]),
+        _stage(43, "Somewhere New", "ranking", [(707, "Group Z")]),
+    ],
+    [
+        _event(1, "66001", 701, competition_id=6),
+        _event(2, "65355", 702, competition_id=4),
+        _event(3, "66003", 703, competition_id=5, knockout_level=3),
+        _event(4, "66004", 704, competition_id=5, knockout_level=0),
+        _event(5, "66005", 703, competition_id=5, knockout_level=None),
+        _event(6, "66006", 705, competition_id=6),
+        _event(7, "66007", 706, competition_id=6),
+        _event(8, "66008", 707, competition_id=4),
+    ],
+)
+
+
+class TestFestStages:
+    """Every Fest 2026 stage files with a round, not only Showcase (SB-1871)."""
+
+    @pytest.fixture
+    async def read(self):
+        source, matches = await _by_key(_source(FEST_STAGES), ages=["U15"])
+        return source, {k: m.to_message(CTX, now=NOW) for k, m in matches.items()}
+
+    @pytest.mark.parametrize(
+        ("game_key", "competition", "group", "round_key"),
+        [
+            # Unchanged: Showcase already mapped through its label.
+            ("66001", "Fest - Showcase", None, "showcase"),
+            # Group play: MT stores "GA Cup Qualifier · Group C".
+            ("65355", "GA Cup Qualifier", "Group C", "group_stage"),
+            # Knockout: the round from knockout_level, the bracket kept apart.
+            ("66003", "AD Cup Bracket A", None, "round_of_16"),
+            ("66004", "AD Cup Bracket B", None, "final"),
+            ("66006", "Showcase Consolation", None, "consolation"),
+            ("66007", "Pro Player Pathway", None, "showcase"),
+        ],
+    )
+    async def test_each_stage_files_with_a_round(
+        self, read, game_key, competition, group, round_key
+    ):
+        _, messages = read
+        message = messages[game_key]
+        assert (
+            message.competition,
+            message.tournament_group,
+            message.tournament_round,
+        ) == (competition, group, round_key)
+
+    async def test_a_knockout_fixture_without_a_level_sends_no_round(self, read):
+        source, messages = read
+        assert messages["66005"].tournament_round is None
+        assert messages["66005"].competition == "AD Cup Bracket A"
+        assert source.unmapped["knockout level None in stage 'AD Cup'"] == 1
+
+    async def test_an_unlisted_stage_is_reported_not_guessed(self, read):
+        source, messages = read
+        assert messages["66008"].tournament_round is None
+        assert messages["66008"].competition == "Fest - GA Cup Qualifier"
+        assert source.unmapped["stage 'Somewhere New'"] == 1
+
+    async def test_no_round_order_without_a_bracket_position(self, read):
+        _, messages = read
+        assert messages["66004"].tournament_round_order is None
+
+    def test_every_knockout_level_key_is_a_known_round(self):
+        from src.scraper.tournament.mapping import MT_ROUND_KEYS
+
+        keys = set(assist_event.KNOCKOUT_LEVEL_ROUNDS.values())
+        keys |= {s.round_key for s in assist_event.ASSIST_STAGES.values()} - {None}
+        assert keys <= MT_ROUND_KEYS

@@ -103,6 +103,15 @@ class TournamentMatch(BaseModel):
         description="The side both teams play on, when the source states it "
         "per squad (assist 'U15 AD'). Wins over the competition prefix",
     )
+    round_key: str | None = Field(
+        default=None,
+        description="missing-table round key, when the source states the round "
+        "itself (assist stage and knockout level). Wins over the mapping tables",
+    )
+    group: str | None = Field(
+        default=None,
+        description="Group label to send with round_key; only for group_stage",
+    )
 
     @field_validator("kickoff_local")
     @classmethod
@@ -119,7 +128,13 @@ class TournamentMatch(BaseModel):
         return value
 
     def mapped(self) -> MappedRound:
-        """This row's round key and group, per the mapping tables."""
+        """This row's round key and group: the source's own, else the tables."""
+        if self.round_key is not None:
+            return MappedRound(
+                label=self.source_round_label or "",
+                round_key=self.round_key,
+                group=self.group,
+            )
         return map_round(
             self.competition, self.source_division, self.source_round_label
         )

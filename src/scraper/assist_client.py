@@ -211,6 +211,11 @@ class AssistEvent(BaseModel):
         None, description="Platform division — 'MLS Next' for every league event"
     )
     round_number: int | None = Field(None)
+    knockout_level: int | None = Field(
+        None,
+        description="Rounds left after this one in a knockout bracket: 0 is "
+        "the final, 1 a semi-final. Null outside knockout stages",
+    )
     competition_bracket_id: int | None = Field(
         None,
         description="v2 bracket the fixture belongs to; null for the few "
