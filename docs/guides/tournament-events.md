@@ -326,7 +326,7 @@ How a stage becomes a round. Fest 2026's stages are listed by name in
 
 | Stage | Sent as competition | Round | Group |
 |---|---|---|---|
-| Showcase | `Fest - Showcase` (the feed's) | `showcase`, via its label | — |
+| Showcase | `Showcase` | `group_stage` | `Group 1` … `Group 75` |
 | Showcase H2H | `Showcase H2H` | `showcase` | — |
 | Showcase Consolation | `Showcase Consolation` | `consolation` | — |
 | AD Cup | `AD Cup Bracket A` … | from `knockout_level` | — |

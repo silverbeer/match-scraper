@@ -77,9 +77,12 @@ class AssistStage(BaseModel):
 
 
 # Read off Fest 2026 (mls-next-fest-allstate-homegrown-division) on
-# 2026-11-28. The plain "Showcase" stage is not here: its "Showcase" label
-# already maps, and 2,203 matches are filed under it.
+# 2026-11-28. "Showcase" is round-robin groups of four ("Group 17"), filed as
+# a group stage so missing-table keeps the group (SB-1872).
 ASSIST_STAGES: dict[str, AssistStage] = {
+    "showcase": AssistStage(
+        competition="Showcase", round_key="group_stage", group=True
+    ),
     "showcase h2h": AssistStage(competition="Showcase H2H", round_key="showcase"),
     "showcase consolation": AssistStage(
         competition="Showcase Consolation", round_key="consolation"
