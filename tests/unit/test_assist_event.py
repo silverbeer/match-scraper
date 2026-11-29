@@ -474,7 +474,8 @@ class TestNestedBrackets:
     async def test_a_nested_fixture_is_read(self):
         _, matches = await _by_key(_source(NESTED))
         assert matches["66319"].age_group == "U15"
-        assert matches["66319"].competition == "Fest - Showcase"
+        assert matches["66319"].competition == "Showcase"
+        assert matches["66319"].group == "Group 1"
         assert matches["66319"].source_division == "Group 1"
 
     def test_the_index_sees_nested_brackets(self):
@@ -604,8 +605,8 @@ class TestFestStages:
     @pytest.mark.parametrize(
         ("game_key", "competition", "group", "round_key"),
         [
-            # Unchanged: Showcase already mapped through its label.
-            ("66001", "Fest - Showcase", None, "showcase"),
+            # Showcase is groups of four: MT stores "Showcase · Group 12".
+            ("66001", "Showcase", "Group 12", "group_stage"),
             # Group play: MT stores "GA Cup Qualifier · Group C".
             ("65355", "GA Cup Qualifier", "Group C", "group_stage"),
             # Knockout: the round from knockout_level, the bracket kept apart.
