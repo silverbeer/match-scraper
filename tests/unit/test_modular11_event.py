@@ -156,6 +156,8 @@ class TestParseRows:
             "source_round_label": "Round of 16",
             "bracket_position": None,
             "league": None,
+            "round_key": None,
+            "group": None,
         }
 
     def test_team_names_are_raw(self):
