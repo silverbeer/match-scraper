@@ -216,7 +216,8 @@ class TestFetch:
     async def test_group_and_round_come_from_bracket_and_stage(self):
         _, matches = await _by_key()
         message = matches["40001"].to_message(CTX, now=NOW)
-        assert message.competition == "HD Group Play"
+        # Fest 2026 names its Showcase groups stage "Group Play" (SB-1926).
+        assert message.competition == "Showcase"
         assert message.tournament_group == "A"
         assert message.tournament_round == "group_stage"
         assert message.league == "Homegrown"
@@ -676,6 +677,83 @@ class TestFestStages:
         )
         _, matches = await _by_key(_source(payload), ages=["U15"])
         assert matches["66386"].to_message(CTX, now=NOW).tournament_round is None
+
+
+# The same stages as the feed renamed them by 2026-12-01 (SB-1926).
+FEST_STAGES_RENAMED = _stages_payload(
+    [
+        _stage(51, "Group Play", "group_play", [(801, "Group 12")]),
+        _stage(52, "Showcase Group Play", "group_play", [(802, "Group 40")]),
+        _stage(53, "Group Play - Finals", "ranking", [(803, "Group Play - Finals")]),
+        _stage(
+            54,
+            "Group Play - Consolation",
+            "ranking",
+            [(804, "Group Play - Consolation")],
+        ),
+        _stage(55, "MLS U15 GA Cup Qualifier", "ranking", [(805, "Group C")]),
+        _stage(56, "MLS U16 GA Cup Qualifier", "knockout", [(806, "Bracket D")]),
+        _stage(57, "MLSNP U16 GA Cup Qualifier", "ranking", [(807, "Group A")]),
+        _stage(58, "MLSNP U16 GA Cup Qualifier Finals", "ranking", [(808, "Final 1")]),
+        _stage(
+            59,
+            "MLSNP U16 GA Cup Qualifier Consolation",
+            "ranking",
+            [(809, "MLSNP U16 GA Cup Qualifier Consolation")],
+        ),
+    ],
+    [
+        _event(1, "67001", 801, competition_id=6),
+        _event(2, "67002", 802, competition_id=6),
+        _event(3, "67003", 803, competition_id=6),
+        _event(4, "67004", 804, competition_id=6),
+        _event(5, "67005", 805, competition_id=4),
+        _event(6, "67006", 806, competition_id=4, knockout_level=2),
+        _event(7, "67007", 807, competition_id=4),
+        _event(8, "67008", 808, competition_id=4),
+        _event(9, "67009", 809, competition_id=4),
+    ],
+)
+
+
+class TestFestStagesRenamed:
+    """The renamed stages file exactly as the ones they replaced (SB-1926)."""
+
+    @pytest.fixture
+    async def read(self):
+        source, matches = await _by_key(_source(FEST_STAGES_RENAMED), ages=["U15"])
+        return source, {k: m.to_message(CTX, now=NOW) for k, m in matches.items()}
+
+    @pytest.mark.parametrize(
+        ("game_key", "competition", "group", "round_key"),
+        [
+            # "Group Play" is also a known label: it must not fall through to
+            # the feed's own "Fest - Showcase".
+            ("67001", "Showcase", "Group 12", "group_stage"),
+            ("67002", "Showcase", "Group 40", "group_stage"),
+            ("67003", "Showcase H2H", None, "showcase"),
+            ("67004", "Showcase Consolation", None, "consolation"),
+            ("67005", "GA Cup Qualifier", "Group C", "group_stage"),
+            ("67006", "GA Cup Qualifier Bracket D", None, "quarterfinal"),
+            ("67007", "GA Cup Qualifier", "Group A", "group_stage"),
+            ("67008", "GA Cup Qualifier", None, "placement_final"),
+            ("67009", "GA Cup Qualifier", None, "consolation"),
+        ],
+    )
+    async def test_each_renamed_stage_files_as_before(
+        self, read, game_key, competition, group, round_key
+    ):
+        _, messages = read
+        message = messages[game_key]
+        assert (
+            message.competition,
+            message.tournament_group,
+            message.tournament_round,
+        ) == (competition, group, round_key)
+
+    async def test_nothing_is_reported(self, read):
+        source, _ = read
+        assert source.unmapped == {}
 
 
 def _with_events(*events, **season) -> dict:

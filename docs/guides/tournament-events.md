@@ -350,18 +350,23 @@ id (`game_key`), exact kick-off (`start_time` UTC and `local_timezone`), clubs,
 venue, score, shootout, competition name, and each fixture's bracket and stage.
 
 How a stage becomes a round. Fest 2026's stages are listed by name in
-`ASSIST_STAGES` (SB-1871), each with the competition to send and its round:
+`ASSIST_STAGES` (SB-1871), each with the competition to send and its round.
+The feed renamed most stages between 2026-11-29 and 2026-12-01 (SB-1926);
+both names are listed, filed identically, so MT keeps one competition per stage.
+`Group Play` must stay listed: it is also a known label, and unlisted it
+would fall through silently to the feed's own `Fest - Showcase`.
 
 | Stage | Sent as competition | Round | Group |
 |---|---|---|---|
-| Showcase | `Showcase` | `group_stage` | `Group 1` … `Group 75` |
-| Showcase H2H | `Showcase H2H` | `showcase` | — |
-| Showcase Consolation | `Showcase Consolation` | `consolation` | — |
+| Showcase; since 2026-12-01 Group Play (U13–U16), Showcase Group Play (U17/U19) | `Showcase` | `group_stage` | `Group 1` … `Group 75` |
+| Showcase H2H; Group Play - Finals | `Showcase H2H` | `showcase` | — |
+| Showcase Consolation; Group Play - Consolation | `Showcase Consolation` | `consolation` | — |
 | AD Cup | `AD Cup Bracket A` … | from `knockout_level` | — |
 | AD Cup Showcase | `AD Cup Showcase` | `showcase` | — |
-| GA Cup Qualifier U15, U16 Groups | `GA Cup Qualifier` | `group_stage` | `Group A` … |
-| GA Cup Qualifier U16 | `GA Cup Qualifier Bracket A` … | from `knockout_level` | — |
-| GA Cup Qualifier U16 Placement | `GA Cup Qualifier` | `placement_final` | — |
+| GA Cup Qualifier U15, U16 Groups; MLS U15 GA Cup Qualifier, MLSNP U16 GA Cup Qualifier | `GA Cup Qualifier` | `group_stage` | `Group A` … |
+| GA Cup Qualifier U16; MLS U16 GA Cup Qualifier | `GA Cup Qualifier Bracket A` … | from `knockout_level` | — |
+| GA Cup Qualifier U16 Placement; MLSNP U16 GA Cup Qualifier Finals | `GA Cup Qualifier` | `placement_final` | — |
+| MLSNP U16 GA Cup Qualifier Consolation | `GA Cup Qualifier` | `consolation` | — |
 | *(no bracket)*, competition `Fest - GA Cup Qualifier` | `GA Cup Qualifier` | `crossover` | — |
 | GA Cup Showcase | `GA Cup Showcase Bracket A` … | `showcase` | — |
 | Pro Player Pathway | `Pro Player Pathway` | `showcase` | — |

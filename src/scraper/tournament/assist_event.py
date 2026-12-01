@@ -110,6 +110,38 @@ ASSIST_STAGES: dict[str, AssistStage] = {
     "best of east/west": AssistStage(
         competition="Best of East/West", round_key="showcase"
     ),
+    # Renamed by the feed between 2026-11-29 and 2026-12-01 (SB-1926). Each
+    # files exactly as the stage it replaced, so MT keeps one competition per
+    # stage whichever name the feed uses. The old names above stay as aliases.
+    # "Group Play" must be listed: it is also a known label, so without an
+    # entry it falls through silently to the feed's "Fest - Showcase".
+    "group play": AssistStage(
+        competition="Showcase", round_key="group_stage", group=True
+    ),
+    "showcase group play": AssistStage(
+        competition="Showcase", round_key="group_stage", group=True
+    ),
+    "group play - finals": AssistStage(
+        competition="Showcase H2H", round_key="showcase"
+    ),
+    "group play - consolation": AssistStage(
+        competition="Showcase Consolation", round_key="consolation"
+    ),
+    "mls u15 ga cup qualifier": AssistStage(
+        competition="GA Cup Qualifier", round_key="group_stage", group=True
+    ),
+    "mlsnp u16 ga cup qualifier": AssistStage(
+        competition="GA Cup Qualifier", round_key="group_stage", group=True
+    ),
+    "mls u16 ga cup qualifier": AssistStage(
+        competition="GA Cup Qualifier", bracket_in_competition=True
+    ),
+    "mlsnp u16 ga cup qualifier finals": AssistStage(
+        competition="GA Cup Qualifier", round_key="placement_final"
+    ),
+    "mlsnp u16 ga cup qualifier consolation": AssistStage(
+        competition="GA Cup Qualifier", round_key="consolation"
+    ),
 }
 
 # Fixtures with no bracket at all, by the feed's competition name. Fest 2026's
