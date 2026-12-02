@@ -370,7 +370,12 @@ would fall through silently to the feed's own `Fest - Showcase`.
 | *(no bracket)*, competition `Fest - GA Cup Qualifier` | `GA Cup Qualifier` | `crossover` | — |
 | GA Cup Showcase | `GA Cup Showcase Bracket A` … | `showcase` | — |
 | Pro Player Pathway | `Pro Player Pathway` | `showcase` | — |
-| Best of East/West | `Best of East/West` | `showcase` | — |
+| Best of East/West | *not sent* | — | — |
+
+Best of East/West is the all-star games: "Best of East" v "Best of West" are
+selections, not clubs, so missing-table has no team for either side and every
+send failed ingest. The stage is marked `skip`: its fixtures are counted
+(`skipped: all-star games: N` in the summary) and never published.
 
 A knockout fixture's `knockout_level` counts the rounds still to come: `0`
 final, `1` semifinal, `2` quarterfinal, `3` round of 16, `4` round of 32. A

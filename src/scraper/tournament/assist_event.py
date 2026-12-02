@@ -74,6 +74,11 @@ class AssistStage(BaseModel):
         description="Several brackets per age: the bracket name is appended to "
         "the competition, so missing-table files each bracket on its own",
     )
+    skip: bool = Field(
+        default=False,
+        description="Not club matches (all-star selections): counted and "
+        "never sent, as missing-table has no team for either side",
+    )
 
 
 # Read off Fest 2026 (mls-next-fest-allstate-homegrown-division) on
@@ -107,8 +112,10 @@ ASSIST_STAGES: dict[str, AssistStage] = {
     "pro player pathway": AssistStage(
         competition="Pro Player Pathway", round_key="showcase"
     ),
+    # All-star selections ("Best of East" v "Best of West"), not clubs: no MT
+    # team can own them, so every send failed ingest on every run.
     "best of east/west": AssistStage(
-        competition="Best of East/West", round_key="showcase"
+        competition="Best of East/West", round_key="showcase", skip=True
     ),
     # Renamed by the feed between 2026-11-29 and 2026-12-01 (SB-1926). Each
     # files exactly as the stage it replaced, so MT keeps one competition per
@@ -236,6 +243,8 @@ class AssistEventSource:
         # Fixtures whose teams are not decided yet: expected before a knockout
         # round, so a count for the summary, never a finding (SB-1878).
         self.undecided = 0
+        # Fixtures in a skip stage (all-star games): a count, never a finding.
+        self.exhibition = 0
         # Feed-shape checks: what a changed feed would look like (SB-1878).
         self.checks: dict[str, int] = {}
 
@@ -246,6 +255,7 @@ class AssistEventSource:
         self.failures = {}
         self.unmapped = {}
         self.undecided = 0
+        self.exhibition = 0
         self.checks = {}
         client = self._client or AssistClient()
         try:
@@ -309,6 +319,10 @@ class AssistEventSource:
                 continue
             kickoff_utc, kickoff_local = self._kickoff(event)
             if not start <= kickoff_local.date() <= end:
+                continue
+            stage = ASSIST_STAGES.get(collapse(bracket.stage).lower())
+            if stage is not None and stage.skip:
+                self.exhibition += 1
                 continue
             home = event.home_organisation.name if event.home_organisation else None
             away = event.away_organisation.name if event.away_organisation else None
