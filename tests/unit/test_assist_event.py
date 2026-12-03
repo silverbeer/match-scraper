@@ -756,6 +756,40 @@ class TestFestStagesRenamed:
         assert source.unmapped == {}
 
 
+BEST_OF = _stages_payload(
+    [
+        _stage(61, "Showcase", "group_play", [(811, "Group 3")]),
+        _stage(62, "Best of East/West", "ranking", [(812, "Game 1")]),
+    ],
+    [
+        _event(1, "68001", 811, competition_id=6),
+        _event(2, "68002", 812, competition_id=6),
+        # Not played yet: still skipped, never counted as undecided.
+        _event(3, "68003", 812, competition_id=6, completed=False),
+    ],
+)
+
+
+class TestAllStarGamesSkipped:
+    """Best of East v Best of West are selections, not clubs: never sent."""
+
+    async def test_only_the_club_match_is_sent(self):
+        _, matches = await _by_key(_source(BEST_OF), ages=["U15"])
+        assert set(matches) == {"68001"}
+
+    async def test_counted_not_reported(self):
+        source, _ = await _by_key(_source(BEST_OF), ages=["U15"])
+        assert source.exhibition == 2
+        assert source.undecided == 0
+        assert source.unmapped == {}
+
+    async def test_count_resets_each_fetch(self):
+        source = _source(BEST_OF)
+        await source.fetch(["U15"], START, END)
+        await source.fetch(["U15"], START, END)
+        assert source.exhibition == 2
+
+
 def _with_events(*events, **season) -> dict:
     return {
         **FEST,

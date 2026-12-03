@@ -1697,6 +1697,9 @@ def scrape_event(
             say(f"  {count:>5}  {what}")
     if placeholders:
         say(f"skipped: opponent not decided: {placeholders}")
+    exhibition = getattr(event_source, "exhibition", 0)
+    if exhibition:
+        say(f"skipped: all-star games: {exhibition}")
     if invalid:
         say(f"Matches that could not be built: {invalid}")
     for age, reason in event_source.failures.items():
