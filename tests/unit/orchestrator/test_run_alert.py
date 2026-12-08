@@ -1,11 +1,13 @@
-"""The run report reaches Telegram only when it needs a person (SB-1679)."""
+"""The run report reaches the alert channel only when it needs a person (SB-1679)."""
 
 from __future__ import annotations
 
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from src.orchestrator.cli import _send_telegram_report
+import pytest
+
+from src.orchestrator.cli import _send_run_report
 
 FAILURE = {"kind": "team", "raw_name": "Some FC", "match_count": 2}
 
@@ -27,8 +29,16 @@ def _ctx(**overrides):
     return ctx
 
 
-def _send(tmp_path, ctx, failures):
+@pytest.fixture(params=["slack", "telegram"])
+def channel(request):
+    """Every rule holds on both alert channels (SB-2079)."""
+    return request.param
+
+
+def _send(tmp_path, ctx, failures, channel="slack"):
     settings = SimpleNamespace(
+        alert_channel=channel,
+        slack_bot_token="xoxb",
         telegram_bot_token="t",
         telegram_chat_id="c",
         alert_state_path=str(tmp_path / "alerts.json"),
@@ -37,27 +47,29 @@ def _send(tmp_path, ctx, failures):
         summary="", actions=[], matches_found=0, matches_submitted=0
     )
     client = MagicMock()
+    slack = MagicMock(return_value=True)
     with (
         patch(
             "src.orchestrator.ingest_failures.fetch_ingest_failures",
             return_value=failures,
         ),
         patch("telegram_notify.TelegramClient", return_value=client),
+        patch("src.orchestrator.cli._send_slack_message", slack),
     ):
-        _send_telegram_report(
+        _send_run_report(
             settings=settings, result=result, ctx=ctx, env="prod", target=None
         )
-    return client.send.call_count
+    return client.send.call_count + slack.call_count
 
 
-def test_quiet_run_sends_nothing(tmp_path):
-    assert _send(tmp_path, _ctx(), []) == 0
+def test_quiet_run_sends_nothing(tmp_path, channel):
+    assert _send(tmp_path, _ctx(), [], channel) == 0
 
 
-def test_mt_failure_sends(tmp_path):
-    assert _send(tmp_path, _ctx(_mt_status="failed: 504"), []) == 1
+def test_mt_failure_sends(tmp_path, channel):
+    assert _send(tmp_path, _ctx(_mt_status="failed: 504"), [], channel) == 1
 
 
-def test_rejected_name_alerts_once_a_day(tmp_path):
-    assert _send(tmp_path, _ctx(), [FAILURE]) == 1
-    assert _send(tmp_path, _ctx(), [FAILURE]) == 0
+def test_rejected_name_alerts_once_a_day(tmp_path, channel):
+    assert _send(tmp_path, _ctx(), [FAILURE], channel) == 1
+    assert _send(tmp_path, _ctx(), [FAILURE], channel) == 0

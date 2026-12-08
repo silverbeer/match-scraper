@@ -125,7 +125,7 @@ def _isolated(monkeypatch, tmp_path):
     monkeypatch.setattr("src.orchestrator.tools.SEASON_START", date(2026, 8, 1))
     monkeypatch.setattr(
         cli,
-        "_send_telegram_message",
+        "_send_alert",
         lambda settings, message, subject: World.alerts.append(message) or True,
     )
     with freeze_time("2026-11-26 12:00:00"):

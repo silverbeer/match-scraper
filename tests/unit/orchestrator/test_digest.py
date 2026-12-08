@@ -129,7 +129,7 @@ class TestDigestCommand:
         with (
             patch("src.orchestrator.digest.fetch_recent_matches", fetch),
             patch(
-                "src.orchestrator.cli._send_telegram_message",
+                "src.orchestrator.cli._send_alert",
                 side_effect=lambda _s, msg, **_k: sent.append(msg),
             ),
             patch("src.orchestrator.settings.AgentSettings", MagicMock()),
@@ -198,7 +198,7 @@ class TestNotInMtLine:
         with (
             patch("src.orchestrator.digest.fetch_recent_matches", return_value=[]),
             patch(
-                "src.orchestrator.cli._send_telegram_message",
+                "src.orchestrator.cli._send_alert",
                 side_effect=lambda _s, msg, **_k: sent.append(msg),
             ),
             patch(
