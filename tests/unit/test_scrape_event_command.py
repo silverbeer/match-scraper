@@ -448,7 +448,7 @@ class TestTournamentId:
         monkeypatch.setattr(
             "src.orchestrator.journal.read_journal", lambda *a, **k: fresh
         )
-        monkeypatch.setattr(cli, "_send_telegram_message", lambda *a, **k: None)
+        monkeypatch.setattr(cli, "_send_alert", lambda *a, **k: None)
 
         result = runner.invoke(cli.app, ["watchdog", "--dry-run"])
 
@@ -715,7 +715,7 @@ class TestAlerts:
             messages.append(message)
             return True
 
-        monkeypatch.setattr(cli, "_send_telegram_message", fake_send)
+        monkeypatch.setattr(cli, "_send_alert", fake_send)
         return messages
 
     def test_a_clean_run_sends_nothing(self, use_source, sent):
@@ -782,7 +782,7 @@ class TestAlerts:
             calls.append(message)
             return next(results)
 
-        monkeypatch.setattr(cli, "_send_telegram_message", flaky)
+        monkeypatch.setattr(cli, "_send_alert", flaky)
         use_source(FakeSource([_match()], unmapped={"stage 'X'": 1}))
         _run("--event", "75", "--alert")
         _run("--event", "75", "--alert")

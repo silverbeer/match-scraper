@@ -227,7 +227,7 @@ def sent():
         messages.append(message)
         return True
 
-    with patch("src.orchestrator.cli._send_telegram_message", side_effect=_capture):
+    with patch("src.orchestrator.cli._send_alert", side_effect=_capture):
         yield messages
 
 
@@ -510,13 +510,26 @@ class TestWatchFest:
         result, state = _run(_probe([_result()]), ReleaseWatchState())
 
         assert result.exit_code == 10
-        assert len(sent) == 1 and "Fest schedule is published" in sent[0]
+        # Slack is the alert channel, so the @channel ping is the alert: routing
+        # the report as well would post it to #sb-alerts twice (SB-2079).
+        assert sent == []
         assert len(loud["slack"]) == 1
         assert loud["slack"][0].startswith("<!channel>")
         assert link in loud["slack"][0]
         assert len(loud["email"]) == 1 and link in loud["email"][0][1]
         assert state.fest_announced is True
         assert state.fest_link == link
+
+    def test_telegram_channel_also_gets_the_release_report(
+        self, sent, loud, fest_probe
+    ):
+        fest_probe.side_effect = _released_fest()
+
+        with patch.dict("os.environ", {"AGENT_ALERT_CHANNEL": "telegram"}):
+            _run(_probe([_result()]), ReleaseWatchState())
+
+        assert len(sent) == 1 and "Fest schedule is published" in sent[0]
+        assert len(loud["slack"]) == 1
 
     def test_announced_fest_is_not_probed_again(self, sent, loud, fest_probe):
         state_in = ReleaseWatchState(
@@ -532,7 +545,7 @@ class TestWatchFest:
     def test_undelivered_release_is_retried_next_run(self, loud, fest_probe):
         fest_probe.side_effect = _released_fest()
         with (
-            patch("src.orchestrator.cli._send_telegram_message", return_value=False),
+            patch("src.orchestrator.cli._send_alert", return_value=False),
             patch("src.orchestrator.cli._send_slack_message", return_value=False),
             patch("src.orchestrator.cli._send_email_alert", return_value=False),
         ):
@@ -544,7 +557,7 @@ class TestWatchFest:
     def test_one_channel_is_enough_to_count_as_announced(self, fest_probe):
         fest_probe.side_effect = _released_fest()
         with (
-            patch("src.orchestrator.cli._send_telegram_message", return_value=False),
+            patch("src.orchestrator.cli._send_alert", return_value=False),
             patch("src.orchestrator.cli._send_slack_message", return_value=True),
             patch("src.orchestrator.cli._send_email_alert", return_value=False),
         ):

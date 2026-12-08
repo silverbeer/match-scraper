@@ -93,7 +93,7 @@ def _send_email_alert(settings: AgentSettings, subject: str, body: str) -> bool:
         return False
 
 
-def _send_telegram_failure(
+def _send_run_failure(
     settings: AgentSettings,
     *,
     env: str,
@@ -103,10 +103,10 @@ def _send_telegram_failure(
     target: str | None = None,
     phase: str = "",
 ) -> None:
-    """Tell Telegram the run died.
+    """Tell the alert channel the run died.
 
     Every failure path used to exit without sending anything, because
-    _send_telegram_report sits after the try/except and both handlers skip it.
+    _send_run_report sits after the try/except and both handlers skip it.
     A successful run always reported, so silence meant either "quiet weekend"
     or "dead" — indistinguishable, and on a day when every target correctly
     SKIPs the healthy signal is near-silence too. Four consecutive runs died
@@ -126,28 +126,24 @@ def _send_telegram_failure(
             target=target,
             phase=phase,
         )
-        _send_telegram_message(
-            settings, message, subject="[match-scraper-agent] Run failed"
-        )
+        _send_alert(settings, message, subject="[match-scraper-agent] Run failed")
     except Exception as exc:  # pragma: no cover — belt and braces
-        logger.warning("telegram.failure_report_failed", error=str(exc))
+        logger.warning("alert.failure_report_failed", error=str(exc))
 
 
-def _send_telegram_report(
+def _send_run_report(
     settings: AgentSettings,
     result: Any,
     ctx: Any,
     env: str,
     target: str | None,
 ) -> None:
-    """Send the run report to Telegram — only when it needs a person (SB-1679)."""
-    if not settings.telegram_bot_token or not settings.telegram_chat_id:
-        logger.debug("telegram.skipped", reason="not configured")
+    """Send the run report to the alert channel, only when it needs a person (SB-1679)."""
+    if not _alert_configured(settings):
+        logger.debug("alert.skipped", channel=settings.alert_channel)
         return
 
     from datetime import date
-
-    from telegram_notify import TelegramClient
 
     from src.orchestrator.alert_state import mark_alerted, unalerted
     from src.orchestrator.ingest_failures import fetch_ingest_failures
@@ -173,7 +169,7 @@ def _send_telegram_report(
         mt_status=ctx._mt_status,
     ):
         logger.info(
-            "telegram.quiet",
+            "alert.quiet",
             reason="nothing needs attention",
             repeat_failures=len(all_failures),
         )
@@ -195,22 +191,11 @@ def _send_telegram_report(
         scrape_plan=ctx._scrape_plan,
     )
 
-    try:
-        client = TelegramClient(
-            bot_token=settings.telegram_bot_token,
-            chat_id=settings.telegram_chat_id,
-        )
-        client.send(report)
-        logger.info("telegram.sent", chat_id=settings.telegram_chat_id)
-        if not ctx.dry_run:
-            mark_alerted(ingest_failures, settings.alert_state_path, today)
-    except Exception as exc:
-        logger.warning("telegram.failed", error=str(exc))
-        _send_email_alert(
-            settings,
-            subject="[match-scraper-agent] Telegram failed — run report",
-            body=f"Telegram notification failed: {exc}\n\n{report}",
-        )
+    delivered = _send_alert(
+        settings, report, subject="[match-scraper-agent] Run report"
+    )
+    if delivered and not ctx.dry_run:
+        mark_alerted(ingest_failures, settings.alert_state_path, today)
 
 
 @app.command()
@@ -269,7 +254,7 @@ def run(
                 "engine.no_targets",
                 reason="No standings feed declared any bracket — halting run",
             )
-            _send_telegram_failure(
+            _send_run_failure(
                 settings,
                 env=env,
                 run_id=run_id,
@@ -349,7 +334,7 @@ def run(
                     mt_status=mt_status_str,
                     reason="Cannot plan without MT data — halting run",
                 )
-                _send_telegram_failure(
+                _send_run_failure(
                     settings,
                     env=env,
                     run_id=run_id,
@@ -409,7 +394,7 @@ def run(
         raise
     except Exception as exc:
         logger.error("engine.failed", error=str(exc), exc_info=exc)
-        _send_telegram_failure(
+        _send_run_failure(
             settings,
             env=env,
             run_id=run_id,
@@ -458,7 +443,7 @@ def run(
         )
 
     # Send Telegram summary report
-    _send_telegram_report(
+    _send_run_report(
         settings=settings,
         result=result,
         ctx=ctx,
@@ -788,7 +773,7 @@ def backfill(
     def fail(reason: str) -> NoReturn:
         typer.echo(reason, err=True)
         if submit:
-            _send_telegram_message(
+            _send_alert(
                 settings,
                 escape(f"⚠️ Completeness backfill could not run: {reason}"),
                 subject="[match-scraper-agent] Completeness backfill failed",
@@ -880,7 +865,7 @@ def backfill(
             write_gap_state(state_path, today, found, submitted_keys, still_missing)
 
     def alert(**fields: Any) -> None:
-        _send_telegram_message(
+        _send_alert(
             settings,
             build_completeness_report(
                 env=env,
@@ -1120,7 +1105,7 @@ def reconcile(
     def fail(reason: str) -> NoReturn:
         typer.echo(reason, err=True)
         if submit:
-            _send_telegram_message(
+            _send_alert(
                 settings,
                 escape(f"⚠️ Reconcile could not run: {reason}"),
                 subject="[match-scraper-agent] Reconcile failed",
@@ -1253,7 +1238,7 @@ def reconcile(
         return str(log_path)
 
     def alert(**fields: Any) -> None:
-        _send_telegram_message(
+        _send_alert(
             settings,
             build_reconcile_report(
                 env=env,
@@ -1769,41 +1754,22 @@ def _alert_event_problems(
     lines = [f"🚨 *{escape(title)}*" if failed else f"⚠️ *{escape(title)}*", ""]
     lines += [escape(f"• {p['raw_name']}") for p in pending]
     lines += ["", escape(f"Event {event}. See the job log for counts.")]
-    if _send_telegram_message(
+    if _send_alert(
         settings, "\n".join(lines), subject=f"[match-scraper-agent] {title}"
     ):
         mark_alerted(pending, path, today)
 
 
-def _send_telegram_processor_report(
+def _send_processor_report(
     settings: AgentSettings,
     result: Any,
     env: str,
 ) -> None:
-    """Send processor summary report to Telegram. Silently skips if not configured."""
-    if not settings.telegram_bot_token or not settings.telegram_chat_id:
-        logger.debug("telegram.skipped", reason="not configured")
-        return
-
-    from telegram_notify import TelegramClient
-
+    """Send the processor summary to the alert channel. Skips if not configured."""
     from src.orchestrator.audit.report import build_processor_report
 
     report = build_processor_report(result=result, env=env)
-    try:
-        client = TelegramClient(
-            bot_token=settings.telegram_bot_token,
-            chat_id=settings.telegram_chat_id,
-        )
-        client.send(report)
-        logger.info("telegram.sent", chat_id=settings.telegram_chat_id)
-    except Exception as exc:
-        logger.warning("telegram.failed", error=str(exc))
-        _send_email_alert(
-            settings,
-            subject="[match-scraper-agent] Telegram failed — processor report",
-            body=f"Telegram notification failed: {exc}\n\n{report}",
-        )
+    _send_alert(settings, report, subject="[match-scraper-agent] Processor report")
 
 
 @app.command()
@@ -1966,7 +1932,7 @@ def audit_process(
     # Corrections are routine. Only a match in MT that the feed no longer has
     # needs a person to look before anything is cancelled (SB-1679).
     if result.extra_in_mt_skipped:
-        _send_telegram_processor_report(settings=settings, result=result, env=env)
+        _send_processor_report(settings=settings, result=result, env=env)
 
     structlog.contextvars.unbind_contextvars("run_id", "env")
 
@@ -2063,19 +2029,42 @@ def audit_report(
     )
 
 
-def _send_telegram_message(
-    settings: AgentSettings, message: str, *, subject: str
-) -> bool:
-    """
-    Send one MarkdownV2 message, falling back to email if Telegram fails.
+def _alert_configured(settings: AgentSettings) -> bool:
+    """Whether the chosen alert channel has the credentials it needs."""
+    if settings.alert_channel == "slack":
+        return bool(settings.slack_bot_token)
+    return bool(settings.telegram_bot_token and settings.telegram_chat_id)
 
-    Mirrors _send_telegram_report but takes a prebuilt message, since the
-    release watcher has nothing to do with run summaries. Returns whether
-    Telegram itself accepted the message.
+
+def _send_alert(settings: AgentSettings, message: str, *, subject: str) -> bool:
     """
-    if not settings.telegram_bot_token or not settings.telegram_chat_id:
-        logger.debug("telegram.skipped", reason="not configured")
+    Send one alert to settings.alert_channel, falling back to email on failure.
+
+    Every builder writes Telegram MarkdownV2; for Slack it is translated at send
+    time (SB-2079), so the builders stay channel-blind. Returns whether the
+    alert channel itself accepted the message.
+    """
+    if not _alert_configured(settings):
+        logger.debug("alert.skipped", channel=settings.alert_channel)
         return False
+
+    if settings.alert_channel == "slack":
+        from src.orchestrator.slack_format import mdv2_to_slack
+
+        if _send_slack_message(settings, mdv2_to_slack(message)):
+            return True
+        _send_email_alert(
+            settings,
+            subject=subject,
+            body=f"Slack notification failed.\n\n{message}",
+        )
+        return False
+
+    return _send_telegram(settings, message, subject=subject)
+
+
+def _send_telegram(settings: AgentSettings, message: str, *, subject: str) -> bool:
+    """Send one MarkdownV2 message to Telegram, falling back to email."""
 
     from telegram_notify import TelegramClient
 
@@ -2101,9 +2090,9 @@ def _send_slack_message(settings: AgentSettings, text: str) -> bool:
     """
     Post one message to the Slack alert channel. No-op without a bot token.
 
-    Only the Fest release uses this (SB-1774): routine alerts stay on Telegram,
-    and ops alerts reach #sb-alerts through Grafana. Never raises — a Slack
-    outage must not cost the Telegram message or the saved state.
+    Every alert comes here when alert_channel is "slack" (SB-2079); the Fest
+    release also posts here directly, with an @channel ping (SB-1774). Never
+    raises: a Slack outage must not cost the email fallback or the saved state.
     """
     if not settings.slack_bot_token:
         logger.debug("slack.skipped", reason="slack_bot_token not configured")
@@ -2216,7 +2205,7 @@ def watchdog(
     typer.echo(f"watchdog: STALE — {reason}")
 
     if not dry_run:
-        _send_telegram_message(
+        _send_alert(
             settings,
             build_watchdog_report(
                 env=env,
@@ -2278,7 +2267,7 @@ def digest(
     except Exception as exc:
         logger.error("digest.fetch_failed", error=str(exc))
         if not dry_run:
-            _send_telegram_message(
+            _send_alert(
                 settings,
                 escape(f"⚠️ Scores digest failed: could not read missing-table ({exc})"),
                 subject="[match-scraper-agent] Scores digest failed",
@@ -2303,9 +2292,7 @@ def digest(
     typer.echo(message)
 
     if not dry_run:
-        _send_telegram_message(
-            settings, message, subject="[match-scraper-agent] Scores digest"
-        )
+        _send_alert(settings, message, subject="[match-scraper-agent] Scores digest")
 
 
 @app.command()
@@ -2336,7 +2323,7 @@ def notify(
     configure_logging(json_output=settings.json_logs)
 
     message = "\n".join([f"{icon} *{escape(title)}*", "", escape(text)])
-    _send_telegram_message(settings, message, subject=f"[match-scraper-agent] {title}")
+    _send_alert(settings, message, subject=f"[match-scraper-agent] {title}")
 
 
 @app.command(name="watch-release")
@@ -2446,7 +2433,7 @@ def watch_release(
         if state.consecutive_failures >= threshold and not state.failure_alert_sent:
             sample = probe.errors[0].error if probe.errors else "unknown"
             if not dry_run:
-                _send_telegram_message(
+                _send_alert(
                     settings,
                     build_release_failure_report(
                         season=probe.season,
@@ -2464,7 +2451,7 @@ def watch_release(
     if newly_live:
         logger.info("release_watch.released", targets=newly_live)
         if not dry_run:
-            _send_telegram_message(
+            _send_alert(
                 settings,
                 build_release_report(
                     season=probe.season,
@@ -2527,7 +2514,7 @@ def _watch_fest(
         ):
             sample = probe.errors[0].detail if probe else "probe crashed"
             if not dry_run:
-                _send_telegram_message(
+                _send_alert(
                     settings,
                     build_fest_failure_report(
                         consecutive_failures=state.fest_consecutive_failures,
@@ -2572,10 +2559,13 @@ def _announce_fest_release(
     text = build_fest_release_text(released)
     subject = "🚨 MLS NEXT Fest schedule is published"
     delivered = [
-        _send_telegram_message(
-            settings, build_fest_release_report(released), subject=subject
-        ),
         _send_slack_message(settings, f"<!channel> :rotating_light: {text}"),
         _send_email_alert(settings, subject=subject, body=text),
     ]
+    # With Slack as the alert channel the ping above already is the alert;
+    # routing the report too would post it twice.
+    if settings.alert_channel != "slack":
+        delivered.append(
+            _send_alert(settings, build_fest_release_report(released), subject=subject)
+        )
     return any(delivered)

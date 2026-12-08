@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import Literal
 
 import structlog
 from pydantic import field_validator
@@ -144,13 +145,19 @@ class AgentSettings(BaseSettings):
     # stops by itself once the release is announced.
     release_watch_fest: bool = True
 
-    # Slack, for the one alert loud enough to go everywhere: the Fest schedule
-    # release. Optional — blank token means Telegram and email only. The
-    # channel is #sb-alerts, where the sbagent bot already posts.
+    # Where alerts, run reports and the digest go (SB-2079): "slack" posts to
+    # slack_alert_channel, "telegram" to telegram_chat_id. Both fall back to
+    # email when the send fails. Slack is the default so every ops alert, these
+    # and Grafana's, lands in one channel.
+    alert_channel: Literal["slack", "telegram"] = "slack"
+
+    # Slack bot. The channel is #sb-alerts, where the sbagent bot already posts.
+    # The Fest schedule release also posts here with an @channel ping, whatever
+    # alert_channel says.
     slack_bot_token: str = ""
     slack_alert_channel: str = "C0CDUDR6N6N"
 
-    # Telegram notifications (run alerts and the daily digest)
+    # Telegram, used when alert_channel is "telegram"
     telegram_bot_token: str = ""
     telegram_chat_id: str = ""
     # Names already alerted today, so an unresolved team name is reported once

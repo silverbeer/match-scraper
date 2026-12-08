@@ -13,7 +13,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 import typer
 
-from src.orchestrator.cli import _send_telegram_failure, watchdog
+from src.orchestrator.cli import _send_run_failure, watchdog
 from src.orchestrator.journal import RunJournal
 
 
@@ -31,7 +31,7 @@ class TestWatchdog:
         with (
             patch("src.orchestrator.journal.read_journal", return_value=journal),
             patch(
-                "src.orchestrator.cli._send_telegram_message",
+                "src.orchestrator.cli._send_alert",
                 side_effect=lambda _s, msg, **_k: sent.append(msg),
             ),
             patch("src.orchestrator.settings.AgentSettings", MagicMock()),
@@ -82,8 +82,8 @@ class TestWatchdog:
 class TestSendTelegramFailure:
     def test_sends_a_failure_report(self):
         settings = MagicMock()
-        with patch("src.orchestrator.cli._send_telegram_message") as send:
-            _send_telegram_failure(
+        with patch("src.orchestrator.cli._send_alert") as send:
+            _send_run_failure(
                 settings,
                 env="prod",
                 run_id="03833fd59feb",
@@ -102,12 +102,10 @@ class TestSendTelegramFailure:
         the caller is on its way to returning."""
         settings = MagicMock()
         with patch(
-            "src.orchestrator.cli._send_telegram_message",
+            "src.orchestrator.cli._send_alert",
             side_effect=RuntimeError("telegram is down"),
         ):
-            _send_telegram_failure(
-                settings, env="prod", run_id="abc123", reason="whatever"
-            )
+            _send_run_failure(settings, env="prod", run_id="abc123", reason="whatever")
 
 
 class TestRunReportsItsFailures:
@@ -128,7 +126,7 @@ class TestRunReportsItsFailures:
         source = inspect.getsource(cli.run)
         mt_branch = source.split('if mt_status_str.startswith("failed:"):')[1]
         halt = mt_branch.split("raise typer.Exit")[0]
-        assert "_send_telegram_failure" in halt
+        assert "_send_run_failure" in halt
 
     def test_the_catch_all_branch_calls_the_notifier(self):
         import inspect
@@ -137,7 +135,7 @@ class TestRunReportsItsFailures:
 
         source = inspect.getsource(cli.run)
         handler = source.split("except Exception as exc:")[1]
-        assert "_send_telegram_failure" in handler.split("raise typer.Exit")[0]
+        assert "_send_run_failure" in handler.split("raise typer.Exit")[0]
 
 
 @pytest.mark.parametrize("command", ["watchdog", "notify"])

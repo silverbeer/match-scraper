@@ -15,7 +15,7 @@ def test_zero_targets_alerts_and_exits_without_writing_the_journal():
         patch("src.orchestrator.settings.AgentSettings", MagicMock()),
         patch("src.celery.queue_client.MatchQueueClient", MagicMock()),
         patch.object(cli, "_target_config", return_value={}),
-        patch.object(cli, "_send_telegram_failure") as alert,
+        patch.object(cli, "_send_run_failure") as alert,
         patch("src.orchestrator.planner.fetch_mt_status") as mt,
         patch("src.orchestrator.journal.write_journal") as write,
     ):

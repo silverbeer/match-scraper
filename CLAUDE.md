@@ -9,7 +9,7 @@ This file contains project-specific preferences and conventions for Claude Code 
 Two layers, one package:
 
 - `src/scraper`, `src/models`, `src/celery`, `src/cli` — the scraping engine. Playwright automation, filter application, match extraction, data models, and the `mls-scraper` CLI.
-- `src/orchestrator` — decides *what* to scrape and *when*. Queries MT for current state, computes a per-target plan (FULL_SYNC / SCORE_SYNC / SKIP), applies modifier rules from the previous run's journal, executes, and reports to Telegram. Entry point `match-scraper-agent`. **No LLM** — this is a deterministic rules engine, despite the "agent" name it inherited.
+- `src/orchestrator` — decides *what* to scrape and *when*. Queries MT for current state, computes a per-target plan (FULL_SYNC / SCORE_SYNC / SKIP), applies modifier rules from the previous run's journal, executes, and reports to Slack #sb-alerts (`AGENT_ALERT_CHANNEL`, default `slack`; `telegram` switches back, SB-2079). Entry point `match-scraper-agent`. **No LLM** — this is a deterministic rules engine, despite the "agent" name it inherited.
 
 `k3s/` is **live**, not historical: it holds the manifests production runs from. See `k3s/README.md`. (`scripts/deploy-k3s.sh` and `k3s/rabbitmq/`, `k3s/workers/` do predate this and are still historical.)
 
