@@ -26,18 +26,6 @@ logger = structlog.get_logger()
 # ---------------------------------------------------------------------------
 
 
-def all_scored_skip(sp: ScrapePlan, entry: TargetEntry | None) -> ScrapePlan:
-    """If target had 0 missing scores last run and planner says SCORE_SYNC, skip it."""
-    if entry and sp.action == ScrapeAction.SCORE_SYNC and entry.missing_scores == 0:
-        return sp.model_copy(
-            update={
-                "action": ScrapeAction.SKIP,
-                "reason": f"All scored last run ({entry.matches_found} matches) — skipping",
-            }
-        )
-    return sp
-
-
 def error_retry(sp: ScrapePlan, entry: TargetEntry | None) -> ScrapePlan:
     """If target had errors last run, force full sync."""
     if entry and entry.errors > 0 and sp.action == ScrapeAction.SKIP:
@@ -54,9 +42,12 @@ def error_retry(sp: ScrapePlan, entry: TargetEntry | None) -> ScrapePlan:
     return sp
 
 
-# Modifier registry — add new rules here
+# Modifier registry — add new rules here.
+#
+# There is deliberately no rule that skips a SCORE_SYNC because the last run
+# looked complete. The planner asks for one only when MT says a score is due, so
+# such a rule can only fire when it is wrong (SB-2257).
 _MODIFIERS: list[Callable[[ScrapePlan, TargetEntry | None], ScrapePlan]] = [
-    all_scored_skip,
     error_retry,
 ]
 
@@ -195,6 +186,8 @@ async def execute_plan(plan: RunPlan, ctx: RunContext) -> AgentResult:
 
         found = len(ctx._scraped_matches)
         total_found += found
+        # Before anything is withheld: the journal must see the unscored matches.
+        ctx._run_matches.extend(ctx._scraped_matches)
         actions.append(
             AgentAction(
                 action="scrape",

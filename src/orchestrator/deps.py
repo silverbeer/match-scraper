@@ -15,7 +15,8 @@ class RunContext:
     """Carries queue client, scraper config, and dry_run flag into tool calls.
 
     The _scraped_matches list is inter-tool state: scrape_matches populates it,
-    submit_matches reads from it.
+    submit_matches reads from it. The engine resets it for every target, so
+    _run_matches keeps everything the run scraped, for the journal.
     """
 
     queue_client: MatchQueueClient
@@ -29,6 +30,7 @@ class RunContext:
     league: str = "Homegrown"
     division: str = "Northeast"
     _scraped_matches: list[dict[str, Any]] = field(default_factory=list)
+    _run_matches: list[dict[str, Any]] = field(default_factory=list)
     _submission_errors: list[dict[str, str]] = field(default_factory=list)
     _protected_matches: list[dict[str, Any]] = field(default_factory=list)
     _mt_status: str = ""  # "ok", "failed:<reason>", or "" (not called)

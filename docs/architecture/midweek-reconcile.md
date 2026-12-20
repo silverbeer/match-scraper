@@ -67,9 +67,9 @@ The cause is inferred from how the planner decides, not from a log:
    for a bracket's state and picks FULL_SYNC only when MT holds nothing for
    it (`total == 0`), SCORE_SYNC when MT has a played match with no score
    (`needs_score`) or a fixture with no kick-off (`needs_kickoff`), and SKIP
-   otherwise. `engine.all_scored_skip` turns a SCORE_SYNC into a SKIP when the
-   previous run found nothing missing a score, and a SCORE_SYNC does not send
-   unscored fixtures.
+   otherwise. At the time, `engine.all_scored_skip` also turned a SCORE_SYNC
+   into a SKIP when the previous run found nothing missing a score (removed in
+   SB-2257), and a SCORE_SYNC does not send unscored fixtures.
 2. **A fixture MT has never seen cannot make its target due.** Each Flex
    bracket got its one FULL_SYNC early, when its first fixtures appeared.
    Fixtures published into the feed *after* that never got a row, so

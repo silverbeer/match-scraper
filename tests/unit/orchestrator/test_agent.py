@@ -3,20 +3,19 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import date
+from datetime import UTC, date, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from src.orchestrator.deps import RunContext
 from src.orchestrator.engine import (
     _filter_live_scored_protection,
     _filter_reconcile,
-    all_scored_skip,
     apply_modifiers,
     error_retry,
     execute_plan,
     run_pipeline,
 )
-from src.orchestrator.journal import RunJournal, TargetEntry
+from src.orchestrator.journal import RunJournal, TargetEntry, build_journal
 from src.orchestrator.planner import RunPlan, ScrapeAction, ScrapePlan
 from src.orchestrator.result import AgentResult
 
@@ -68,32 +67,6 @@ def _make_journal_entry(
     )
 
 
-class TestAllScoredSkip:
-    def test_downgrades_score_sync_when_all_scored(self) -> None:
-        sp = _make_plan(action=ScrapeAction.SCORE_SYNC)
-        entry = _make_journal_entry(missing_scores=0, matches_found=10)
-        result = all_scored_skip(sp, entry)
-        assert result.action == ScrapeAction.SKIP
-        assert "All scored last run" in result.reason
-
-    def test_no_change_when_missing_scores(self) -> None:
-        sp = _make_plan(action=ScrapeAction.SCORE_SYNC)
-        entry = _make_journal_entry(missing_scores=3)
-        result = all_scored_skip(sp, entry)
-        assert result.action == ScrapeAction.SCORE_SYNC
-
-    def test_no_change_for_full_sync(self) -> None:
-        sp = _make_plan(action=ScrapeAction.FULL_SYNC)
-        entry = _make_journal_entry(missing_scores=0)
-        result = all_scored_skip(sp, entry)
-        assert result.action == ScrapeAction.FULL_SYNC
-
-    def test_no_change_when_no_entry(self) -> None:
-        sp = _make_plan(action=ScrapeAction.SCORE_SYNC)
-        result = all_scored_skip(sp, None)
-        assert result.action == ScrapeAction.SCORE_SYNC
-
-
 class TestErrorRetry:
     def test_upgrades_skip_to_full_sync_on_errors(self) -> None:
         sp = _make_plan(action=ScrapeAction.SKIP, reason="Up to date")
@@ -126,7 +99,8 @@ class TestApplyModifiers:
         result = apply_modifiers(plan, None)
         assert result.plans[0].action == ScrapeAction.FULL_SYNC
 
-    def test_applies_all_scored_skip(self) -> None:
+    def test_score_sync_survives_a_journal_with_nothing_missing(self) -> None:
+        """MT says a score is due; the last run's journal cannot overrule it."""
         plan = RunPlan(plans=[_make_plan(action=ScrapeAction.SCORE_SYNC)])
         journal = RunJournal(
             timestamp="2026-03-20T00:00:00Z",
@@ -134,7 +108,7 @@ class TestApplyModifiers:
             targets=[_make_journal_entry(missing_scores=0)],
         )
         result = apply_modifiers(plan, journal)
-        assert result.plans[0].action == ScrapeAction.SKIP
+        assert result.plans[0].action == ScrapeAction.SCORE_SYNC
 
     def test_applies_error_retry(self) -> None:
         plan = RunPlan(plans=[_make_plan(action=ScrapeAction.SKIP)])
@@ -475,17 +449,64 @@ class TestRunPipeline:
         assert result.actions[0].action == "skip"
 
     def test_modifiers_applied_with_journal(self) -> None:
-        ctx = _make_ctx()
-        plan = RunPlan(plans=[_make_plan(action=ScrapeAction.SCORE_SYNC)])
+        plan = RunPlan(plans=[_make_plan(action=ScrapeAction.SKIP)])
         journal = RunJournal(
             timestamp="2026-03-20T00:00:00Z",
             run_id="test-123",
-            targets=[_make_journal_entry(missing_scores=0)],
+            targets=[_make_journal_entry(errors=1)],
         )
-        result = asyncio.run(run_pipeline(plan, ctx, journal))
-        # Should have been downgraded to SKIP by all_scored_skip modifier
-        assert result.actions[0].action == "skip"
-        assert "All scored last run" in result.actions[0].detail
+        with patch(
+            "src.orchestrator.engine.scrape_matches",
+            AsyncMock(return_value="No matches found"),
+        ):
+            result = asyncio.run(run_pipeline(plan, _make_ctx(), journal))
+        assert [a.action for a in result.actions] == ["scrape"]
+
+    def test_unscored_targets_are_scraped_on_every_run(self) -> None:
+        """Two targets awaiting scores used to take turns being skipped (SB-2257)."""
+        plans = []
+        for ag in ("U13", "U14"):
+            sp = _make_plan(action=ScrapeAction.SCORE_SYNC)
+            params = {**sp.scraper_params, "age_group": ag}
+            plans.append(sp.model_copy(update={"scraper_params": params}))
+        plan = RunPlan(plans=plans)
+
+        async def scrape(ctx_arg, **kwargs):
+            base = {
+                "home_team": "A",
+                "away_team": "B",
+                "age_group": kwargs["age_group"],
+                "league": "Homegrown",
+                "division": "Northeast",
+            }
+            ctx_arg._scraped_matches = [
+                {**base, "match_date": "2026-03-07", "match_status": "tbd"},
+                {**base, "match_date": "2026-06-08", "match_status": "postponed"},
+            ]
+            return "Found 2 matches"
+
+        journal = None
+        for _ in range(2):
+            ctx = _make_ctx()
+            with (
+                patch("src.orchestrator.engine.scrape_matches", side_effect=scrape),
+                patch("src.orchestrator.engine.submit_matches", AsyncMock()),
+            ):
+                result = asyncio.run(run_pipeline(plan, ctx, journal))
+            assert "skip" not in [a.action for a in result.actions]
+            journal = build_journal(
+                run_id="r",
+                result=result,
+                scraped_matches=ctx._run_matches,
+                submission_errors=[],
+                target=None,
+                dry_run=False,
+                now=datetime(2026, 3, 8, 15, 0, tzinfo=UTC),
+            )
+            assert {t.target: t.missing_scores for t in journal.targets} == {
+                "U13 HG Northeast": 1,
+                "U14 HG Northeast": 1,
+            }
 
 
 class TestTargetConfigSelection:
