@@ -430,7 +430,7 @@ def run(
         journal_out = build_journal(
             run_id=run_id,
             result=result,
-            scraped_matches=ctx._scraped_matches,
+            scraped_matches=ctx._run_matches,
             submission_errors=ctx._submission_errors,
             target=target,
             dry_run=settings.dry_run,
