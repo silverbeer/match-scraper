@@ -189,6 +189,8 @@ Setting `AGENT_JOURNAL_S3_BUCKET` switches both to S3 instead. The cluster has n
 
 Academy Division is opt-in, one conference at a time, via `AGENT_ACADEMY_CONFERENCES` in `agent/configmap.yaml` (comma-separated, e.g. `New England,Mountain`). `AGENT_ACADEMY_TARGETS=true` takes every conference at once.
 
+All 20 conferences are listed as of 2026-12-21 (SB-1654). New England went first (2026-11-13); the other 19 followed once every club in the feed resolved to an Academy team in MT. The list is explicit on purpose: a conference MLS NEXT adds later stays unscraped until its clubs are checked.
+
 Before adding a conference, check that missing-table files its clubs on **Academy** team rows. Most clubs' Homegrown team carries the bare club name the Academy feed sends, so without an Academy-scoped alias the fixtures land on the Homegrown team (SB-1652). SB-1654 lists the clubs that need one, conference by conference.
 
 ## The other directories

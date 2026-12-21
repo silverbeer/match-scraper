@@ -25,9 +25,13 @@ data:
   AGENT_AUDIT_SEASON_START: "2026-02-01"
   # Academy conferences to scrape, comma-separated (SB-1653). Add a
   # conference only once its clubs have Academy-scoped team aliases in MT —
-  # otherwise its fixtures land on the clubs' Homegrown teams (SB-1652,
-  # SB-1654 tracks the rest).
-  AGENT_ACADEMY_CONFERENCES: "New England"
+  # otherwise its fixtures land on the clubs' Homegrown teams (SB-1652).
+  # All 20 were listed on 2026-12-21 (SB-1654), after an audit of every
+  # feed team against MT: 1,612 of 1,614 (conference, age, team) slots
+  # resolve to a registered Academy team. Named rather than
+  # AGENT_ACADEMY_TARGETS=true, so a conference MLS NEXT adds later is not
+  # scraped before its clubs are checked.
+  AGENT_ACADEMY_CONFERENCES: "Carolinas,Desert,Garden State,Great Lakes North,Great Lakes South,Heartland,Mid-Atlantic,Mountain,New England,North,Northeast,Northern California Coast,Northern California Redwood,Pacific Northwest,Pioneer,South,Southern California,Sunshine North,Sunshine South,Virginia"
   # Tournament event scrape (scrape-event, SB-1746) — read by the k3s/fest
   # CronJobs. SOURCE is "modular11" (an event page) or "assist" (the Kitman
   # feeds); EVENT_ID is the modular11 event id or the assist feed key.
