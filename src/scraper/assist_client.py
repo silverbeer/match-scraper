@@ -181,6 +181,23 @@ class AssistNamedRef(BaseModel):
     name: str | None = Field(None, description="Display name")
 
 
+def _side_name(
+    alias: AssistNamedRef | None, organisation: AssistOrganisation | None
+) -> str | None:
+    """A fixture side's name: the display name the feed gives it, else its club's.
+
+    One club can field a team under another name in a competition: the
+    organisation "Northern Virginia Alliance" plays the Academy Division as
+    "Loudoun Soccer Club", and "Dallas Hornets" as "Dallas Hornets East". The
+    feed carries that name as ``home_alias``/``away_alias``, and mlssoccer.com
+    shows it in both its standings and its schedule. Sending the club name
+    instead filed those teams in MT under names nobody else uses (SB-2299).
+    """
+    if alias is not None and alias.name and alias.name.strip():
+        return alias.name
+    return organisation.name if organisation else None
+
+
 class AssistEvent(BaseModel):
     """One fixture from a schedule feed."""
 
@@ -202,6 +219,14 @@ class AssistEvent(BaseModel):
     completed: bool = Field(False, description="Whether the match has been played")
     home_organisation: AssistOrganisation | None = Field(None)
     away_organisation: AssistOrganisation | None = Field(None)
+    home_alias: AssistNamedRef | None = Field(
+        None,
+        description="The home side's display name in this competition, when "
+        "it differs from the club's: mlssoccer.com shows this one (SB-2299)",
+    )
+    away_alias: AssistNamedRef | None = Field(
+        None, description="The away side's display name, as home_alias"
+    )
     home_score: int | None = Field(None, description="Home goals, null if unplayed")
     away_score: int | None = Field(None, description="Away goals, null if unplayed")
     home_penalty_shootout_score: int | None = Field(None)
@@ -243,6 +268,16 @@ class AssistEvent(BaseModel):
                 )
         return aware.replace(tzinfo=None)
 
+    @property
+    def home_team_name(self) -> str | None:
+        """The home side as mlssoccer.com shows it: its display name, else its club."""
+        return _side_name(self.home_alias, self.home_organisation)
+
+    @property
+    def away_team_name(self) -> str | None:
+        """The away side as mlssoccer.com shows it: its display name, else its club."""
+        return _side_name(self.away_alias, self.away_organisation)
+
     def to_match(self, *, postponed: bool = False) -> Match:
         """Convert to the scraper's :class:`Match` model.
 
@@ -250,8 +285,8 @@ class AssistEvent(BaseModel):
         whether this fixture's date is the placeholder is a fact about the
         schedule, not about the event.
         """
-        home = self.home_organisation.name if self.home_organisation else None
-        away = self.away_organisation.name if self.away_organisation else None
+        home = self.home_team_name
+        away = self.away_team_name
         if not home or not away:
             raise AssistFeedError(
                 f"Event {self.game_key} is missing a club name "

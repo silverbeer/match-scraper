@@ -939,6 +939,48 @@ class TestV2Schedule:
         schedule = AssistSchedule.from_standings(doc, "League")
         assert [e.game_key for e in schedule.events] == ["29278", "29999"]
 
+    def test_display_name_is_sent_instead_of_the_club(self) -> None:
+        """SB-2299: mlssoccer.com shows the alias, so MT must get the alias.
+
+        Live example: organisation 1834 "Northern Virginia Alliance" plays the
+        Academy Division as "Loudoun Soccer Club" (match 44956).
+        """
+        import copy
+
+        doc = copy.deepcopy(V2_STANDINGS)
+        event = doc["competition_season"]["events"][0]
+        event["home_alias"] = {
+            "name": "Loudoun Soccer Club",
+            "logo_url": "https://x/loudoun.png",
+        }
+
+        schedule = AssistSchedule.from_standings(doc, "League")
+        match = schedule.events[0].to_match()
+        assert match.home_team == "Loudoun Soccer Club"
+        assert match.away_team == "TSF Academy"  # no alias: the club's name
+        # The club stays reachable for anything keyed on the organisation.
+        assert schedule.events[0].home_organisation.name == "FA Euro New York"
+
+    @pytest.mark.parametrize("alias", [None, {}, {"name": None}, {"name": "  "}])
+    def test_empty_display_name_falls_back_to_the_club(self, alias) -> None:
+        import copy
+
+        doc = copy.deepcopy(V2_STANDINGS)
+        doc["competition_season"]["events"][0]["home_alias"] = alias
+
+        schedule = AssistSchedule.from_standings(doc, "League")
+        assert schedule.events[0].to_match().home_team == "FA Euro New York"
+
+    def test_display_name_rescues_a_fixture_with_no_club(self) -> None:
+        raw = dict(
+            SCHEDULE_PAYLOAD["events"][0],
+            away_organisation=None,
+            away_alias={"name": "Dallas Hornets East"},
+        )
+        assert AssistEvent.model_validate(raw).to_match().away_team == (
+            "Dallas Hornets East"
+        )
+
     def test_v1_feed_skips_fixture_without_match_id(self) -> None:
         schedule = AssistSchedule.model_validate(
             {"events": [{"id": 1, "start_time": "2026-11-08T14:00:00Z"}]}

@@ -51,6 +51,13 @@ The platform changed shape mid-season, without notice:
   standings row.
 - The same document now carries `events` with live scores, joined by ID to
   `organisations`, `event_locations` and `competitions`.
+- Some events also carry `home_alias`/`away_alias` (`{name, logo_url}`): the
+  name a club's team plays under in that competition, which mlssoccer.com
+  shows in its standings and schedule. Organisation "Northern Virginia
+  Alliance" plays the Academy Division as "Loudoun Soccer Club", "Dallas
+  Hornets" as "Dallas Hornets East". The scraper sends the alias when there is
+  one and the organisation name otherwise (SB-2299); the tournament source
+  still sends the organisation name.
 - `schedule/mls-next-league-26-27.json` stopped refreshing — `synced_at` froze
   at 2026-10-29T17:20Z, scores null.
 - `mls-next-flex-26-27` and `mls-next-2-academy-division-26-27` answer with the
