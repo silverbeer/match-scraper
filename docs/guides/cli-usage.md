@@ -379,6 +379,71 @@ safe: match ids are stable, so missing-table creates nothing twice.
 
 Why the gap happened: [Midweek Fixtures, Reschedules and Missing Results](../architecture/midweek-reconcile.md).
 
+### `fixtures` - Upcoming fixtures missing from missing-table
+
+Part of the `match-scraper-agent` CLI (SB-2304). Where `backfill` sends played
+results, this sends the fixtures **not yet played**: every fixture dated today
+or later whose game key is on no MT row. The planner loads a bracket once, half
+a season at a time, so a bracket set up in the fall had none of its spring
+fixtures in MT until each one was scored. On 2026-12-22 that was 3,930
+Homegrown fixtures, everywhere but the Northeast.
+
+```bash
+# Dry run: Homegrown and Flex
+uv run match-scraper-agent fixtures --env prod
+
+# Academy too, or instead
+uv run match-scraper-agent fixtures --env prod --league Academy
+
+# Publish (what k3s/completeness/cronjob.yaml runs nightly, after backfill)
+uv run match-scraper-agent fixtures --env prod --submit
+
+# A deliberate one-off load of a backlog bigger than the default cap
+uv run match-scraper-agent fixtures --env prod --submit --max-changes 6000
+```
+
+Expected output (dry run, abridged):
+
+```
+Fixtures Homegrown, Flex, from 2026-12-22 — DRY RUN, nothing is published
+MT API: api.missingtable.com
+Publish target: broker messaging-rabbitmq.match-scraper.svc.cluster.local:5672, queue 'matches.prod'
+
+Feed fixtures: 10917, MT rows read: ... (... pages)
+Upcoming fixtures not in MT: ...
+    ...  Homegrown Southwest U15
+    ...
+  44101  2027-03-06  Homegrown Southwest U15  ... v ...    action=create
+  ...
+Feed marked played before the date, sent unscored: 26403
+
+Dry run: --submit would refuse: ... fixtures to send, more than --max-changes 300; nothing published.
+```
+
+- **Nothing here writes a score.** Every fixture is sent unscored. Played
+  results, and anything dated before today, belong to `backfill`.
+- **A "completed" result dated in the future** (the feed has a few, mostly
+  0-0) cannot have been played yet. It is sent as a scheduled fixture and
+  listed as "sent unscored", so the tables never count it.
+- **A result on the postponement placeholder** stays with `backfill`, which
+  holds it for a person. An unplayed fixture on the placeholder is sent, as
+  postponed.
+- **A row filed under another competition still counts as present**, as in
+  `backfill`: resending is not the fix for a misfiled row.
+- **MT is read for the whole season**, up to the feed's last fixture, with the
+  same paging and short-read guards as `backfill`.
+- **`--max-changes`** (default 300): more than that refuses, alerts and exits
+  1. A nightly run sees only the few fixtures published that day; a backlog
+  this size is a one-off, loaded on purpose with a raised cap.
+- **Slack hears only when there is something to do:** a failed send, a fixture
+  that did not land within `--confirm-wait`, a refusal, or a fixture with no
+  bracket. A quiet load stays in the job log. No state is written; the digest
+  does not read this.
+- Same publish guard as `backfill`.
+
+Exit `0` nothing missing, `10` ran with findings, `1` could not run. Re-running
+is safe: match ids are stable, so missing-table creates nothing twice.
+
 ### `reconcile` - Past MT matches that disagree with the feed
 
 Part of the `match-scraper-agent` CLI (SB-1787). Where `backfill` sends

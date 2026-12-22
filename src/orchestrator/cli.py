@@ -14,6 +14,8 @@ from src.orchestrator.targets import TEAM_FILTER_TARGETS as _TARGET_TEAM_FILTER
 from src.orchestrator.targets import load_targets
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from src.models.match_data import MatchData
     from src.models.tournament import TournamentContext, TournamentMatch
     from src.orchestrator.release_watch import ReleaseWatchState
@@ -648,6 +650,35 @@ def scrape(
         typer.echo(f"\nSubmitted {submitted} matches to queue ({errors} errors).")
 
 
+def _await_landed(
+    read_mt: Callable[[], list[Any]], sent: list[str], confirm_wait: float
+) -> tuple[bool, list[str]]:
+    """Wait for MT to show what was sent: ``(confirmed, still missing)``.
+
+    The workers are asynchronous, so MT is re-read until everything sent is
+    there or ``confirm_wait`` runs out. Only what was sent is waited for, and
+    a failed re-read is retried, never read as "everything is missing":
+    ``confirmed`` is False only when no re-read ever succeeded.
+    """
+    import time
+
+    if not sent:
+        return True, []
+    deadline = time.monotonic() + confirm_wait
+    confirmed = False
+    unlanded = list(sent)
+    while True:
+        try:
+            present = {row.match_id for row in read_mt()}
+            confirmed = True
+            unlanded = [key for key in sent if key not in present]
+        except Exception as exc:
+            typer.echo(f"warning: could not re-read missing-table: {exc}", err=True)
+        if (confirmed and not unlanded) or time.monotonic() >= deadline:
+            return confirmed, unlanded
+        time.sleep(min(30.0, max(0.0, deadline - time.monotonic())))
+
+
 @app.command()
 def backfill(
     leagues: Annotated[
@@ -707,7 +738,6 @@ def backfill(
     results are missing.
     """
     import asyncio
-    import time
     from datetime import date, datetime, timedelta
     from zoneinfo import ZoneInfo
 
@@ -920,24 +950,7 @@ def backfill(
             typer.echo(f"  {gap.game_key}  send failed: {exc}", err=True)
     typer.echo(f"\nSubmitted {len(sent)} matches to queue ({len(send_failed)} failed).")
 
-    # The workers are asynchronous: give MT time to show what was sent. Only
-    # what was sent is waited for, and a failed re-read is retried, never read
-    # as "everything is missing".
-    deadline = time.monotonic() + confirm_wait
-    confirmed = False
-    unlanded = list(sent)
-    while sent:
-        try:
-            present = {row.match_id for row in read_mt()}
-            confirmed = True
-            unlanded = [key for key in sent if key not in present]
-        except Exception as exc:
-            typer.echo(f"warning: could not re-read missing-table: {exc}", err=True)
-        if (confirmed and not unlanded) or time.monotonic() >= deadline:
-            break
-        time.sleep(min(30.0, max(0.0, deadline - time.monotonic())))
-    if not sent:
-        confirmed = True
+    confirmed, unlanded = _await_landed(read_mt, sent, confirm_wait)
     if confirmed:
         typer.echo(f"Sent but still not in MT: {len(unlanded)}")
     else:
@@ -952,6 +965,245 @@ def backfill(
         send_failed=send_failed,
         confirmed=confirmed,
     )
+
+    if send_failed and not sent:
+        raise typer.Exit(code=1)
+    raise typer.Exit(code=10)
+
+
+@app.command()
+def fixtures(
+    leagues: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--league",
+            help="Homegrown, Flex or Academy; repeat for more. "
+            "Default: Homegrown and Flex.",
+        ),
+    ] = None,
+    env: Annotated[
+        str, typer.Option("--env", help="Environment name (local, prod)")
+    ] = "local",
+    submit: Annotated[
+        bool,
+        typer.Option(
+            "--submit", help="Publish to the queue. Without it this is a dry run."
+        ),
+    ] = False,
+    max_changes: Annotated[
+        int,
+        typer.Option(
+            "--max-changes",
+            min=0,
+            help="Refuse to publish anything when more fixtures than this are "
+            "missing. Raise it for a deliberate one-off load.",
+        ),
+    ] = 300,
+    confirm_wait: Annotated[
+        float,
+        typer.Option(
+            "--confirm-wait",
+            min=0,
+            help="With --submit, seconds to wait for MT to show what was sent.",
+        ),
+    ] = 600.0,
+) -> None:
+    """Send upcoming fixtures that missing-table never received (SB-2304).
+
+    The planner loads a target's fixtures once, half a season at a time, so
+    fixtures published after that load — the whole spring schedule, for every
+    bracket set up in the fall — reached MT only once they were scored. This
+    reads the official feed and every MT match of the season, and sends each
+    fixture dated today or later whose match id is in no MT row, unscored.
+    Played results are the backfill's: nothing here writes a score.
+
+    Slack hears only when there is something to do: a failed send, a fixture
+    that did not land, a refusal, or a fixture with no bracket.
+
+    Exit codes: 0 nothing missing; 10 ran, with findings; 1 could not run —
+    a feed or MT could not be read, the broker is unreachable, the publish
+    target does not match the MT that was read, or more than --max-changes
+    fixtures are missing.
+    """
+    import asyncio
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from telegram_notify import escape
+
+    from src.orchestrator.completeness import (
+        FEEDS,
+        LEAGUES,
+        api_host,
+        counts,
+        fetch_mt_rows,
+        missing_fixtures,
+        mt_pages,
+        publish_mismatch,
+        read_feed,
+    )
+    from src.orchestrator.logger import configure_logging
+    from src.orchestrator.report import build_fixtures_report
+    from src.orchestrator.settings import AgentSettings, env_file_path
+    from src.orchestrator.tools import SEASON_START, build_match_dict
+    from src.scraper.assist_client import AssistClient
+
+    settings = AgentSettings(_env_file=env_file_path(env))
+    configure_logging(json_output=settings.json_logs)
+
+    chosen = list(dict.fromkeys(leagues or LEAGUES))
+    unknown = [league for league in chosen if league not in FEEDS]
+    if unknown:
+        typer.echo(
+            f"Unknown league(s) {', '.join(unknown)}. Valid: {', '.join(FEEDS)}",
+            err=True,
+        )
+        raise typer.Exit(code=1)
+
+    # The day MT and the digest mean, not the pod's (see backfill).
+    today = datetime.now(ZoneInfo("America/New_York")).date()
+
+    mode = "SUBMIT" if submit else "DRY RUN, nothing is published"
+    typer.echo(f"Fixtures {', '.join(chosen)}, from {today} — {mode}")
+    typer.echo(f"MT API: {api_host(settings.missing_table_api_url)}")
+    typer.echo(f"Publish target: {_broker_target(settings)}")
+
+    def alert(**fields: Any) -> None:
+        _send_alert(
+            settings,
+            build_fixtures_report(env=env, **fields),
+            subject="[match-scraper-agent] Upcoming fixtures not in MT",
+        )
+
+    def fail(reason: str) -> NoReturn:
+        typer.echo(reason, err=True)
+        if submit:
+            _send_alert(
+                settings,
+                escape(f"⚠️ Fixtures backfill could not run: {reason}"),
+                subject="[match-scraper-agent] Fixtures backfill failed",
+            )
+        raise typer.Exit(code=1)
+
+    queue_client = None
+    if submit:
+        mismatch = publish_mismatch(
+            settings.missing_table_api_url, settings.queue_name, settings.exchange_name
+        )
+        if mismatch:
+            typer.echo(f"Refusing to publish: {mismatch}. Nothing fetched.", err=True)
+            raise typer.Exit(code=1)
+        from src.celery.queue_client import MatchQueueClient
+
+        queue_client = MatchQueueClient(**_queue_client_kwargs(settings))
+        if not queue_client.check_connection():
+            fail("broker unreachable: nothing fetched or published")
+
+    async def _feed():
+        async with AssistClient() as client:
+            return await read_feed(client, chosen)
+
+    try:
+        feed = asyncio.run(_feed())
+    except Exception as exc:
+        fail(f"could not read the official feed: {exc}")
+
+    # The whole season, to the feed's last fixture: a fixture MT holds on any
+    # date, past or future, is not missing.
+    last = max([e.match_date for e in feed.events] + [today])
+    pages = mt_pages(SEASON_START, last, feed.placeholders)
+
+    def read_mt():
+        return fetch_mt_rows(
+            settings.missing_table_api_url,
+            settings.missing_table_api_key,
+            pages,
+            expect_days=feed.result_days(),
+        )
+
+    try:
+        rows = read_mt()
+    except Exception as exc:
+        fail(f"could not read missing-table, nothing sent: {exc}")
+
+    plan = missing_fixtures(feed.events, rows, today)
+    found = counts(plan.send + plan.no_bracket)
+
+    typer.echo(
+        f"\nFeed fixtures: {len(feed.events)}, MT rows read: {len(rows)} "
+        f"({len(pages)} pages)"
+    )
+    typer.echo(f"Upcoming fixtures not in MT: {len(plan.send) + len(plan.no_bracket)}")
+    for (league, division, age), n in found.items():
+        typer.echo(f"  {n:>5}  {league} {division} {age}")
+    for gap in plan.send:
+        typer.echo(f"  {gap.line()}")
+    if plan.no_bracket:
+        typer.echo(f"Not sendable: no bracket: {len(plan.no_bracket)}")
+        for gap in plan.no_bracket:
+            typer.echo(f"  {gap.line()}  not sendable: no bracket")
+    if plan.future_results:
+        typer.echo(
+            "Feed marked played before the date, sent unscored: "
+            f"{', '.join(plan.future_results)}"
+        )
+
+    report = {
+        "found": found,
+        "no_bracket": [g.game_key for g in plan.no_bracket],
+        "future_results": plan.future_results,
+    }
+
+    if not found:
+        typer.echo("\nNothing missing.")
+        raise typer.Exit(code=0)
+
+    if len(plan.send) > max_changes:
+        refused = (
+            f"{len(plan.send)} fixtures to send, more than --max-changes "
+            f"{max_changes}; nothing published"
+        )
+        if not submit:
+            typer.echo(f"\nDry run: --submit would refuse: {refused}.")
+            raise typer.Exit(code=10)
+        typer.echo(f"\nRefusing: {refused}.", err=True)
+        alert(submitted=0, send_failed=[], still_missing=[], refused=refused, **report)
+        raise typer.Exit(code=1)
+
+    if queue_client is None:
+        typer.echo(f"\nDry run: {len(plan.send)} would be sent with --submit.")
+        raise typer.Exit(code=10)
+
+    sent: list[str] = []
+    send_failed: list[str] = []
+    for gap in plan.send:
+        event = gap.event
+        if event is None:  # missing_fixtures always sets it
+            continue
+        try:
+            queue_client.submit_match(build_match_dict(event.match, event.target()))
+            sent.append(gap.game_key)
+        except Exception as exc:
+            send_failed.append(gap.game_key)
+            typer.echo(f"  {gap.game_key}  send failed: {exc}", err=True)
+    typer.echo(
+        f"\nSubmitted {len(sent)} fixtures to queue ({len(send_failed)} failed)."
+    )
+
+    confirmed, unlanded = _await_landed(read_mt, sent, confirm_wait)
+    if confirmed:
+        typer.echo(f"Sent but still not in MT: {len(unlanded)}")
+    else:
+        typer.echo("Could not re-read missing-table to confirm what was sent.")
+
+    if send_failed or unlanded or not confirmed or plan.no_bracket:
+        alert(
+            submitted=len(sent),
+            send_failed=send_failed,
+            still_missing=unlanded if confirmed else [],
+            confirmed=confirmed,
+            **report,
+        )
 
     if send_failed and not sent:
         raise typer.Exit(code=1)

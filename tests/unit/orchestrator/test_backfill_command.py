@@ -460,3 +460,159 @@ class TestMtOutage:
         result = _submit("--confirm-wait", "60")
 
         assert "Sent but still not in MT: 0" in result.output
+
+
+# --- `match-scraper-agent fixtures` (SB-2304) ------------------------------
+#
+# Same fake feed, MT and queue. The clock is frozen at 2026-11-26.
+
+SPRING = date(2027, 3, 13)
+
+
+def _fixtures(*args):
+    return runner.invoke(cli.app, ["fixtures", *args])
+
+
+def _fixtures_submit(*args):
+    return _fixtures("--submit", "--confirm-wait", "0", *args)
+
+
+class TestFixturesCommand:
+    def test_dry_run_lists_and_never_publishes(self):
+        World.events = [_event("47001", completed=False, day=SPRING)]
+
+        result = _fixtures()
+
+        assert result.exit_code == 10, result.output
+        assert "DRY RUN" in result.output
+        assert "Upcoming fixtures not in MT: 1" in result.output
+        assert "47001  2027-03-13  Flex Southeast U16" in result.output
+        assert "Dry run: 1 would be sent with --submit." in result.output
+        assert FakeQueue.instances == []
+        assert World.alerts == []
+
+    def test_sends_unscored_and_stays_quiet_when_it_lands(self):
+        World.events = [
+            _event("47001", completed=False, day=SPRING),
+            _event("47002", completed=False, day=SPRING),
+        ]
+        World.rows = [_row("47002")]
+
+        result = _fixtures_submit()
+
+        assert result.exit_code == 10, result.output
+        (sent,) = _published()
+        assert sent["external_match_id"] == "47001"
+        assert sent["home_score"] is None and sent["away_score"] is None
+        assert sent["match_status"] == "scheduled"
+        assert "Sent but still not in MT: 0" in result.output
+        assert World.alerts == []
+
+    def test_a_result_dated_ahead_goes_in_unscored(self):
+        World.events = [_event("47938", completed=True, day=SPRING)]
+
+        result = _fixtures_submit()
+
+        (sent,) = _published()
+        assert sent["home_score"] is None
+        assert sent["home_penalty_score"] is None
+        assert "sent unscored: 47938" in result.output
+
+    def test_played_results_are_not_its_business(self):
+        World.events = [_event("26329")]  # completed, 2026-09-13
+
+        result = _fixtures_submit()
+
+        assert result.exit_code == 0, result.output
+        assert "Nothing missing." in result.output
+        assert _published() == []
+
+    def test_defaults_to_homegrown_and_flex(self):
+        World.events = [
+            _event(
+                "1", league="Academy", division="Desert", completed=False, day=SPRING
+            ),
+            _event("2", league="Homegrown", completed=False, day=SPRING),
+        ]
+
+        result = _fixtures()
+
+        assert "2  2027-03-13  Homegrown" in result.output
+        assert "1  2027-03-13  Academy" not in result.output
+
+    def test_academy_on_request(self):
+        World.events = [
+            _event(
+                "1", league="Academy", division="Desert", completed=False, day=SPRING
+            )
+        ]
+
+        result = _fixtures("--league", "Academy")
+
+        assert "1  2027-03-13  Academy Desert U16" in result.output
+
+    def test_an_unknown_league_is_refused(self):
+        result = _fixtures("--league", "ECNL")
+        assert result.exit_code == 1
+
+    def test_over_the_limit_publishes_nothing_and_alerts(self):
+        World.events = [
+            _event(str(n), completed=False, day=SPRING) for n in range(47001, 47004)
+        ]
+
+        result = _fixtures_submit("--max-changes", "2")
+
+        assert result.exit_code == 1
+        assert _published() == []
+        (alert,) = World.alerts
+        assert "more than \\-\\-max\\-changes 2" in alert
+
+    def test_a_raised_limit_loads_the_backlog(self):
+        World.events = [
+            _event(str(n), completed=False, day=SPRING) for n in range(47001, 47004)
+        ]
+
+        result = _fixtures_submit("--max-changes", "3")
+
+        assert result.exit_code == 10, result.output
+        assert len(_published()) == 3
+
+    def test_a_fixture_that_does_not_land_alerts(self):
+        World.land_on_submit = False
+        World.events = [_event("47001", completed=False, day=SPRING)]
+
+        result = _fixtures_submit()
+
+        assert "Sent but still not in MT: 1" in result.output
+        (alert,) = World.alerts
+        assert "47001" in alert
+
+    def test_no_bracket_is_listed_not_sent_and_alerts(self):
+        World.events = [_event("47001", completed=False, day=SPRING, division=None)]
+
+        result = _fixtures_submit()
+
+        assert _published() == []
+        assert "not sendable: no bracket" in result.output
+        (alert,) = World.alerts
+        assert "no bracket" in alert
+
+    def test_a_failed_read_sends_nothing_and_alerts(self):
+        World.events = [_event("47001", completed=False, day=SPRING)]
+        World.fail_reads = {1}
+
+        result = _fixtures_submit()
+
+        assert result.exit_code == 1
+        assert _published() == []
+        (alert,) = World.alerts
+        assert "could not read missing" in alert
+
+    def test_a_prod_queue_with_a_local_api_is_refused(self, monkeypatch):
+        monkeypatch.setenv("AGENT_MISSING_TABLE_API_URL", "http://localhost:8000")
+        World.events = [_event("47001", completed=False, day=SPRING)]
+
+        result = _fixtures_submit()
+
+        assert result.exit_code == 1
+        assert FakeQueue.instances == []

@@ -117,6 +117,12 @@ Telegram. It reads its queue and MT API from `match-scraper-agent-config`
 (`AGENT_QUEUE_NAME`, `AGENT_MISSING_TABLE_API_URL`) and refuses to publish if
 that pair is not prod/prod or non-prod/non-prod.
 
+After the backfill, the same Job runs `match-scraper-agent fixtures --env prod
+--submit` (SB-2304). It sends the upcoming fixtures that have no MT row, which
+the planner's half-season loads leave out, and alerts only when something needs
+a person. Both steps always run; the Job fails if either one exits with
+anything other than 0 or 10.
+
 It mounts the `agent-state` PVC at `/data/agent-state` and writes
 `completeness.json` there (`AGENT_COMPLETENESS_STATE_PATH`). The **digest**
 CronJob (`k3s/digest/cronjob.yaml`) now mounts the same PVC **read-only** to
