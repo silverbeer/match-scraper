@@ -644,6 +644,59 @@ def build_completeness_report(
     return "\n".join(_clamp_to_telegram_limit(lines, footer))
 
 
+def build_fixtures_report(
+    *,
+    env: str,
+    found: dict[tuple[str, str, str], int],
+    submitted: int,
+    send_failed: list[str],
+    still_missing: list[str],
+    no_bracket: list[str],
+    future_results: list[str],
+    confirmed: bool = True,
+    refused: str = "",
+) -> str:
+    """MarkdownV2 message for upcoming fixtures that were not in MT (SB-2304).
+
+    Sent only when a person has something to do: a send failed, something
+    sent did not land, the run refused, or a fixture had no bracket. Loading
+    newly published fixtures is routine and stays in the job log.
+    """
+    total = sum(found.values())
+    lines = [
+        f"⚠️ *{escape(f'{total} upcoming fixture(s) were not in MT')}*",
+        "",
+        f"Environment: {escape(env)}",
+    ]
+    if refused:
+        lines += ["", f"*Not sent:* {escape(refused)}"]
+    else:
+        lines.append(escape(f"Sent {submitted}, {len(send_failed)} failed."))
+        if not confirmed:
+            lines.append(escape("Could not re-read MT to confirm what was sent."))
+        elif still_missing:
+            lines.append(escape(f"Sent but still not in MT: {len(still_missing)}"))
+    lines += ["", "*By bracket:*"]
+    lines += [
+        escape(f"  {league} {division} {age}: {n}")
+        for (league, division, age), n in found.items()
+    ]
+    if send_failed:
+        lines += ["", "*Send failed:*", escape(", ".join(send_failed))]
+    if still_missing:
+        lines += ["", "*Sent, not in MT:*", escape(", ".join(still_missing))]
+    if no_bracket:
+        lines += ["", "*Not sendable, no bracket:*", escape(", ".join(no_bracket))]
+    if future_results:
+        lines += [
+            "",
+            "*Feed marked played before the date, sent unscored:*",
+            escape(", ".join(future_results)),
+        ]
+    footer = escape("Detail: the match-scraper-completeness job log.")
+    return "\n".join(_clamp_to_telegram_limit(lines, footer))
+
+
 def build_reconcile_report(
     *,
     env: str,

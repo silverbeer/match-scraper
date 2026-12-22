@@ -327,6 +327,87 @@ def triage(creates: Iterable[Gap]) -> Triage:
     return out
 
 
+# --- Fixtures not yet played (SB-2304) -------------------------------------
+
+
+def _unscored(match: Match) -> Match:
+    """The fixture with every score taken off it."""
+    return match.model_copy(
+        update={
+            "home_score": None,
+            "away_score": None,
+            "home_penalty_score": None,
+            "away_penalty_score": None,
+        }
+    )
+
+
+class FixturePlan(BaseModel):
+    """Upcoming fixtures absent from MT, split by what a run can do with them."""
+
+    send: list[Gap] = Field(default_factory=list, description="Safe to publish")
+    no_bracket: list[Gap] = Field(
+        default_factory=list, description="Not sendable: no bracket found"
+    )
+    future_results: list[str] = Field(
+        default_factory=list,
+        description="Game keys the feed marked played with a score while dated "
+        "after today; sent unscored",
+    )
+
+
+def missing_fixtures(
+    feed_events: Iterable[FeedEvent], mt_rows: Iterable[MtRow], today: date
+) -> FixturePlan:
+    """Fixtures dated today or later whose game key is on no MT row.
+
+    :func:`diff` leaves unplayed fixtures alone on the reasoning that the
+    ordinary scrape brings them in. It does not: the planner loads a target's
+    fixtures once, a half-season at a time, so every bracket set up in the
+    fall had no spring fixtures in MT until each one was scored (SB-2304).
+
+    * A played result, or anything dated before today, is :func:`diff`'s
+      business, never this one's: nothing here can write a score.
+    * The feed marks some fixtures dated weeks ahead as completed, with a
+      score — 0-0, mostly (15 seen on 2026-12-22). A match cannot have been
+      played on a day that has not come, so the fixture is sent with no
+      score and listed in ``future_results``.
+    * A result on the postponement placeholder is a real result, usually a
+      forfeit, and :func:`triage` already holds it for a person.
+    * A row filed under another competition still counts as present, as in
+      :func:`diff`: resending is not the fix for a misfiled row.
+    """
+    in_mt = {row.match_id for row in mt_rows if row.match_id}
+    plan = FixturePlan()
+    for event in feed_events:
+        if event.game_key in in_mt or event.match_date < today:
+            continue
+        if event.has_result:
+            if event.on_placeholder or event.match_date <= today:
+                continue
+            plan.future_results.append(event.game_key)
+        # Unscored whatever the feed carries: an unplayed fixture has no score.
+        event = event.model_copy(
+            update={"completed": False, "match": _unscored(event.match)}
+        )
+        gap = Gap(
+            action="create",
+            game_key=event.game_key,
+            league=event.league,
+            match_type=event.match_type,
+            division=event.division,
+            age_group=event.age_group,
+            match_date=event.match_date,
+            home_team=event.match.home_team,
+            away_team=event.match.away_team,
+            event=event,
+        )
+        (plan.send if event.division else plan.no_bracket).append(gap)
+    plan.send.sort(key=lambda g: (str(g.match_date), g.game_key))
+    plan.no_bracket.sort(key=lambda g: (str(g.match_date), g.game_key))
+    return plan
+
+
 # --- The feed -------------------------------------------------------------
 
 

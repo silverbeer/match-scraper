@@ -30,7 +30,10 @@ completed official results have no MT row at all (SB-1786). It sends them,
 confirms they landed, alerts Telegram, and leaves its count for the digest on
 the agent-state PVC — which is why the digest now mounts it read-only. It
 refuses to publish when the MT API and queue disagree, or when more than 200
-results are missing.
+results are missing. The same Job then loads upcoming fixtures that have no
+MT row (SB-2304): the planner loads a bracket once, half a season at a time,
+so a bracket set up in the fall had no spring fixtures until each one was
+scored.
 
 The weekly reconcile asks the next question: of the matches MT does have,
 which disagree with the feed (SB-1787)? It sends the feed's fixture for a

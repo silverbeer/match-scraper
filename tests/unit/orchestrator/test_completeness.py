@@ -19,6 +19,7 @@ from src.orchestrator.completeness import (
     diff,
     fetch_mt_rows,
     in_window,
+    missing_fixtures,
     mt_pages,
     publish_mismatch,
     triage,
@@ -411,6 +412,93 @@ class TestTriage:
         assert [g.game_key for g in plan.placeholder] == ["3"]
 
 
+TODAY = date(2026, 12, 22)
+
+
+def _fixture(game_key, day=date(2027, 3, 13), **overrides):
+    return _event(game_key, completed=False, score=None, match_date=day, **overrides)
+
+
+class TestMissingFixtures:
+    """Upcoming fixtures MT never got (SB-2304)."""
+
+    def test_an_upcoming_fixture_mt_lacks_is_sent(self):
+        plan = missing_fixtures([_fixture("47001")], [], TODAY)
+
+        assert [g.game_key for g in plan.send] == ["47001"]
+        assert plan.send[0].action == "create"
+        assert plan.send[0].event.match.match_status == "scheduled"
+
+    def test_a_fixture_already_in_mt_is_not_sent(self):
+        row = _row("47001", match_status="scheduled", home_score=None, away_score=None)
+        assert missing_fixtures([_fixture("47001")], [row], TODAY).send == []
+
+    def test_a_row_under_another_competition_still_counts(self):
+        row = _row("47001", league_name="Homegrown", match_type_name="League")
+        assert missing_fixtures([_fixture("47001")], [row], TODAY).send == []
+
+    def test_today_is_upcoming_but_yesterday_is_not(self):
+        plan = missing_fixtures(
+            [_fixture("1", TODAY), _fixture("2", date(2026, 12, 21))], [], TODAY
+        )
+        assert [g.game_key for g in plan.send] == ["1"]
+
+    def test_a_played_result_is_left_to_the_results_backfill(self):
+        # Past, or played today: diff() and the ordinary scrape own those.
+        events = [
+            _event("1", match_date=date(2026, 12, 20)),
+            _event("2", match_date=TODAY),
+        ]
+        plan = missing_fixtures(events, [], TODAY)
+        assert plan.send == plan.no_bracket == plan.future_results == []
+
+    def test_a_result_dated_ahead_is_sent_unscored_and_listed(self):
+        # The feed marked 47938 completed 0-0 on 2027-01-17, weeks ahead.
+        event = _event("47938", score=(0, 0), match_date=date(2027, 1, 17))
+
+        plan = missing_fixtures([event], [], TODAY)
+
+        assert plan.future_results == ["47938"]
+        (gap,) = plan.send
+        assert gap.event.completed is False
+        assert gap.event.match.home_score is None
+        assert gap.event.match.away_score is None
+        assert gap.event.match.home_penalty_score is None
+        assert gap.score == ""
+
+    def test_a_score_on_an_unflagged_fixture_is_dropped_too(self):
+        event = _event(
+            "47001", completed=False, score=(2, 1), match_date=date(2027, 3, 13)
+        )
+
+        (gap,) = missing_fixtures([event], [], TODAY).send
+
+        assert gap.event.match.home_score is None
+        assert missing_fixtures([event], [], TODAY).future_results == []
+
+    def test_a_result_on_the_placeholder_is_held_for_a_person(self):
+        event = _event("1", match_date=PLACEHOLDER, on_placeholder=True)
+        plan = missing_fixtures([event], [], TODAY)
+        assert plan.send == plan.future_results == []
+
+    def test_an_unplayed_placeholder_fixture_is_sent(self):
+        event = _fixture("1", PLACEHOLDER, on_placeholder=True)
+        (gap,) = missing_fixtures([event], [], TODAY).send
+        assert gap.event.match.match_status == "postponed"
+
+    def test_a_fixture_with_no_bracket_is_not_sendable(self):
+        plan = missing_fixtures([_fixture("1", division=None)], [], TODAY)
+        assert plan.send == []
+        assert [g.game_key for g in plan.no_bracket] == ["1"]
+
+    def test_sent_in_date_order(self):
+        events = [_fixture("3", date(2027, 4, 1)), _fixture("1", date(2027, 3, 1))]
+        assert [g.game_key for g in missing_fixtures(events, [], TODAY).send] == [
+            "1",
+            "3",
+        ]
+
+
 # MarkdownV2 reserves these; every one must be backslash-escaped outside the
 # * and _ markers this report uses for bold and italics, or Telegram rejects
 # the whole message with a 400.
@@ -467,3 +555,35 @@ class TestCompletenessReportIsValidMarkdownV2:
 
     def test_the_check_catches_an_unescaped_header(self):
         assert _unescaped("⚠️ *2 official result(s) were not in MT*")
+
+
+class TestFixturesReportIsValidMarkdownV2:
+    from src.orchestrator.report import build_fixtures_report as build
+
+    BASE = {
+        "env": "prod",
+        "found": {("Homegrown", "Southwest", "U15"): 950},
+        "submitted": 950,
+        "send_failed": [],
+        "still_missing": [],
+        "no_bracket": [],
+        "future_results": [],
+    }
+
+    @pytest.mark.parametrize(
+        "overrides",
+        [
+            {},
+            {"refused": "3930 fixtures to send, more than --max-changes 300."},
+            {
+                "send_failed": ["47001"],
+                "still_missing": ["47002"],
+                "no_bracket": ["47003"],
+                "future_results": ["47938", "26403"],
+            },
+            {"confirmed": False},
+        ],
+    )
+    def test_every_variant(self, overrides):
+        message = type(self).build(**{**self.BASE, **overrides})
+        assert _unescaped(message) == []
