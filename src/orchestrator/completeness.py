@@ -61,10 +61,11 @@ FEEDS: dict[str, tuple[str, str]] = {
     "Academy": ("academy", "League"),
 }
 
-# PostgREST caps a response at max_rows, 1000 on missing-table. A page of
-# exactly that many has almost certainly been cut short, and a short read
-# here reads as "missing", which would resubmit — and alert on — matches MT
-# already has. So it is an error, never a page.
+# PostgREST caps a response at max_rows, 1000 on missing-table. MT pages
+# past it since SB-2266, so a longer page is complete — but a page of exactly
+# that many may still have been cut short, and a short read here reads as
+# "missing", which would resubmit — and alert on — matches MT already has. So
+# a page of exactly the cap, once it cannot be split, is an error (SB-2306).
 MT_PAGE_CAP = 1000
 
 # /api/matches takes no limit or offset, so a page cannot be continued — only
@@ -547,7 +548,8 @@ def fetch_mt_rows(
     and alert on matches MT already has:
 
     * on any HTTP failure;
-    * on a page of :data:`MT_PAGE_CAP` rows or more (:class:`MtPageFull`);
+    * on a single-day page of exactly :data:`MT_PAGE_CAP` rows
+      (:class:`MtPageFull`): a longer page is complete since SB-2266;
     * on an **empty** page over any of ``expect_days``. When its database
       query fails, /api/matches answers ``200 []``, so an empty week that the
       feed says held played results is an outage, not a week of gaps.
@@ -576,16 +578,19 @@ def fetch_mt_rows(
                 page: list[dict[str, Any]] = resp.json()
             except (httpx.HTTPError, ValueError) as exc:
                 raise MtReadError(f"/api/matches {first}..{last}: {exc}") from exc
-            if len(page) >= MT_PAGE_CAP:
-                raise MtPageFull(
-                    f"/api/matches {first}..{last} returned {len(page)} rows, the "
-                    f"PostgREST cap: the page is truncated, so MT cannot be read "
-                    f"completely."
-                )
             if len(page) >= MT_SPLIT_AT and first < last:
                 middle = first + (last - first) // 2
                 todo[:0] = [(first, middle), (middle + timedelta(days=1), last)]
                 continue
+            # Exactly the cap, and only exactly: MT pages through PostgREST
+            # itself since SB-2266, so a day of 1046 rows is real and complete
+            # (SB-2306). A read cut short by the cap is exactly 1000 long.
+            if len(page) == MT_PAGE_CAP:
+                raise MtPageFull(
+                    f"/api/matches {first}..{last} returned {len(page)} rows, the "
+                    f"PostgREST cap: the page may be truncated, so MT cannot be "
+                    f"read completely."
+                )
             if len(page) >= MT_SPLIT_AT:
                 logger.warning(
                     "completeness.mt_page_large", day=first.isoformat(), rows=len(page)
