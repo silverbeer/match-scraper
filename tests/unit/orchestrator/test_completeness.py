@@ -275,9 +275,12 @@ class TestPaging:
             {"start_date": "2026-08-08", "end_date": "2026-08-14"},
         ]
 
-    def test_a_page_at_the_postgrest_cap_is_an_error(self):
+    def test_a_single_day_at_the_postgrest_cap_is_an_error(self):
         client, _ = self._client([2, MT_PAGE_CAP])
-        pages = mt_pages(date(2026, 8, 1), date(2026, 8, 14))
+        pages = [
+            (date(2026, 8, 1), date(2026, 8, 1)),
+            (date(2026, 8, 2), date(2026, 8, 2)),
+        ]
 
         with pytest.raises(MtPageFull, match="1000"):
             fetch_mt_rows("http://mt", "k", pages, client=client)
@@ -378,6 +381,33 @@ class TestShortReads:
             "http://mt", "k", [(date(2026, 9, 6), date(2026, 9, 6))], client=client
         )
         assert len(rows) == MT_SPLIT_AT
+
+    def test_a_week_past_the_cap_is_split_not_refused(self):
+        # 2026-12-21: the week of 09-19 held 1046 rows once Academy was in,
+        # and the nightly run refused it as truncated (SB-2306).
+        client, asked = self._client(
+            {
+                "2026-09-19..2026-09-25": 1046,
+                "2026-09-19..2026-09-22": 520,
+                "2026-09-19..2026-09-20": 300,
+                "2026-09-21..2026-09-22": 10,
+                "2026-09-23..2026-09-25": 6,
+            }
+        )
+        rows = fetch_mt_rows(
+            "http://mt", "k", [(date(2026, 9, 19), date(2026, 9, 25))], client=client
+        )
+        assert len(rows) == 316
+        assert ("2026-09-19", "2026-09-25") in asked
+
+    def test_a_single_day_past_the_cap_is_complete(self):
+        # MT pages through PostgREST itself since SB-2266: past the cap is
+        # every row, not a cut-off read.
+        client, _ = self._client({"2026-09-19..2026-09-19": 1046})
+        rows = fetch_mt_rows(
+            "http://mt", "k", [(date(2026, 9, 19), date(2026, 9, 19))], client=client
+        )
+        assert len(rows) == 1046
 
     def test_a_single_day_at_the_cap_is_still_an_error(self):
         client, _ = self._client({"2026-09-06..2026-09-06": MT_PAGE_CAP})

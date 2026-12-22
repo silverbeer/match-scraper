@@ -348,8 +348,10 @@ Dry run: 120 would be sent with --submit.
 - **MT is read a week at a time** from season start to today, plus the
   postponement placeholder date. `/api/matches` takes no limit or offset, so a
   page cannot be continued, only made smaller: a page of 500 rows or more is
-  split in half and re-read, and a page of 1000 (PostgREST's cap) stops the
-  run. A truncated read would look like missing results.
+  split in half and re-read. A single day of exactly 1000 rows (PostgREST's
+  cap) stops the run, because a truncated read would look like missing
+  results. A longer page is complete: MT pages past the cap since SB-2266
+  (SB-2306).
 - **An empty page is an outage**, not a gap, when the feed has results played
   in it: `/api/matches` answers `200 []` when its database query fails. The run
   exits 1, alerts, and sends nothing. The confirming re-read after a send
