@@ -684,7 +684,8 @@ def backfill(
     leagues: Annotated[
         list[str] | None,
         typer.Option(
-            "--league", help="Homegrown or Flex; repeat for both. Default: both."
+            "--league",
+            help="Homegrown, Flex or Academy; repeat for more. Default: all three.",
         ),
     ] = None,
     from_date: Annotated[
@@ -977,8 +978,7 @@ def fixtures(
         list[str] | None,
         typer.Option(
             "--league",
-            help="Homegrown, Flex or Academy; repeat for more. "
-            "Default: Homegrown and Flex.",
+            help="Homegrown, Flex or Academy; repeat for more. Default: all three.",
         ),
     ] = None,
     env: Annotated[

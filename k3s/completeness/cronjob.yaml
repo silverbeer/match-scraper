@@ -32,6 +32,11 @@
 # send, a fixture that did not land, a refusal, no bracket); a quiet night
 # of newly published fixtures stays in the job log.
 #
+# Academy joined both steps on 2026-12-23 (SB-2307), once all 20 conferences
+# were scraped and their 7,299 spring fixtures loaded by hand. Naming all
+# three leagues keeps the backfill full scope, so it still writes the state
+# the digest reads; dropping one would silence that line.
+#
 # 22:40 ET: after the 20:00 agent run and the Saturday 22:00 one, and done
 # (feed read, ~18 MT pages, up to 10 min waiting on the workers) before the
 # 23:30 digest reads its state.
@@ -73,7 +78,7 @@ spec:
                   for step in backfill fixtures; do
                     code=0
                     uv run match-scraper-agent "$step" --env prod --submit \
-                      --league Homegrown --league Flex || code=$?
+                      --league Homegrown --league Flex --league Academy || code=$?
                     case "$code" in
                       0)  echo "$step: nothing missing" ;;
                       10) echo "$step: ran with findings (see above)" ;;

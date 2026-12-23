@@ -121,7 +121,9 @@ After the backfill, the same Job runs `match-scraper-agent fixtures --env prod
 --submit` (SB-2304). It sends the upcoming fixtures that have no MT row, which
 the planner's half-season loads leave out, and alerts only when something needs
 a person. Both steps always run; the Job fails if either one exits with
-anything other than 0 or 10.
+anything other than 0 or 10. Both steps name Homegrown, Flex and Academy
+(Academy since SB-2307); leaving one out makes the backfill a narrowed run,
+which writes no state for the digest.
 
 It mounts the `agent-state` PVC at `/data/agent-state` and writes
 `completeness.json` there (`AGENT_COMPLETENESS_STATE_PATH`). The **digest**

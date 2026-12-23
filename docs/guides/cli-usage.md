@@ -305,12 +305,13 @@ Full reference — options, the round mapping, the two sources, deployment:
 ### `backfill` - Official results missing from missing-table
 
 Part of the `match-scraper-agent` CLI (SB-1786). Lists every **completed**
-League or Flex result in the official feed whose game key is not an MT
+League or Flex result (Homegrown, Flex and Academy since SB-2307) in the
+official feed whose game key is not an MT
 `match_id`, and with `--submit` sends them through the normal queue. Without
 `--submit` it is a dry run: nothing is published and nothing is alerted.
 
 ```bash
-# Dry run: both leagues, season start to two days ago
+# Dry run: Homegrown, Flex and Academy, season start to two days ago
 uv run match-scraper-agent backfill
 
 # One league, one window
@@ -391,10 +392,10 @@ fixtures in MT until each one was scored. On 2026-12-22 that was 3,930
 Homegrown fixtures, everywhere but the Northeast.
 
 ```bash
-# Dry run: Homegrown and Flex
+# Dry run: Homegrown, Flex and Academy (the default)
 uv run match-scraper-agent fixtures --env prod
 
-# Academy too, or instead
+# One league
 uv run match-scraper-agent fixtures --env prod --league Academy
 
 # Publish (what k3s/completeness/cronjob.yaml runs nightly, after backfill)

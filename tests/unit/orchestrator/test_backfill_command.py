@@ -208,8 +208,25 @@ class TestDryRun:
         assert "26329" not in result.output
 
     def test_an_unknown_league_is_refused(self):
-        result = _run("--league", "Academy")
+        result = _run("--league", "ECNL")
         assert result.exit_code == 1
+
+    def test_academy_is_backfilled(self):
+        # Academy joined the nightly check in SB-2307.
+        World.events = [_event("26329"), _event("40000", league="Academy")]
+
+        result = _run("--league", "Academy")
+
+        assert result.exit_code == 10, result.output
+        assert "40000" in result.output
+        assert "26329" not in result.output
+
+    def test_the_default_includes_academy(self):
+        World.events = [_event("40000", league="Academy", division="Desert")]
+
+        result = _run()
+
+        assert "40000" in result.output
 
 
 class TestPublishGuard:
@@ -413,10 +430,20 @@ class TestRepeats:
         World.events = [_event("26329")]
         World.land_on_submit = False
 
-        _submit("--league", "Homegrown", "--league", "Flex")
+        _submit("--league", "Homegrown", "--league", "Flex", "--league", "Academy")
 
         state = json.loads((tmp_path / "gaps.json").read_text())
         assert state["found"] == ["26329"]
+
+    def test_leaving_out_academy_is_a_narrowed_run(self, tmp_path):
+        # The CronJob named Homegrown and Flex before SB-2307. Run that way
+        # now, it covers only part of the scope and must not write state.
+        World.events = [_event("26329")]
+        World.land_on_submit = False
+
+        _submit("--league", "Homegrown", "--league", "Flex")
+
+        assert not (tmp_path / "gaps.json").exists()
 
     def test_a_narrowed_run_writes_no_state(self, tmp_path):
         World.events = [_event("26329")]
@@ -527,7 +554,7 @@ class TestFixturesCommand:
         assert "Nothing missing." in result.output
         assert _published() == []
 
-    def test_defaults_to_homegrown_and_flex(self):
+    def test_defaults_to_all_three_leagues(self):
         World.events = [
             _event(
                 "1", league="Academy", division="Desert", completed=False, day=SPRING
@@ -538,7 +565,7 @@ class TestFixturesCommand:
         result = _fixtures()
 
         assert "2  2027-03-13  Homegrown" in result.output
-        assert "1  2027-03-13  Academy" not in result.output
+        assert "1  2027-03-13  Academy Desert U16" in result.output
 
     def test_academy_on_request(self):
         World.events = [
