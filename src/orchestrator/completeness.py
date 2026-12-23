@@ -47,19 +47,18 @@ logger = structlog.get_logger()
 #
 # Both read the one league standings document; the feed name picks the
 # stage. Pathway brackets sit in the League stage and stay League.
+# Academy files a conference as its division, and its fixtures are League
+# fixtures. The backfill and fixtures commands check all three, and their
+# full-scope check compares against every key here (SB-2307).
 LEAGUES: dict[str, tuple[str, str]] = {
     "Homegrown": ("league", "League"),
     "Flex": ("flex", "Flex"),
-}
-
-# Every feed read_feed can read. Academy is here and not in LEAGUES: the
-# backfill covers Homegrown and Flex only, and its full-scope check compares
-# against LEAGUES. The reconcile reads all three (SB-1787). Academy files a
-# conference as its division, and its fixtures are League fixtures.
-FEEDS: dict[str, tuple[str, str]] = {
-    **LEAGUES,
     "Academy": ("academy", "League"),
 }
+
+# Every feed read_feed can read: since SB-2307 the same three leagues. The
+# reconcile reads them by this name (SB-1787).
+FEEDS: dict[str, tuple[str, str]] = dict(LEAGUES)
 
 # PostgREST caps a response at max_rows, 1000 on missing-table. MT pages
 # past it since SB-2266, so a longer page is complete — but a page of exactly
