@@ -161,6 +161,11 @@ class AgentSettings(BaseSettings):
     # go to #sb-notify, so #sb-alerts carries only what a person must act on.
     # Empty sends them to slack_alert_channel.
     slack_notify_channel: str = "C0CPKKTJQ02"
+    # After each run, what it changed in MT, to slack_notify_channel (SB-2311).
+    # The run reads MT for its dates before and after, and waits up to
+    # activity_settle_seconds for the worker to finish what it sent.
+    activity_summary: bool = True
+    activity_settle_seconds: float = 120.0
 
     # Telegram, used when alert_channel is "telegram"
     telegram_bot_token: str = ""
