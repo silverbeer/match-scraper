@@ -992,22 +992,54 @@ def backfill(
     found = [g.game_key for g in creates]
     unsent = [g.game_key for g in plan.no_bracket + plan.placeholder]
 
+    # Findings only a person can settle: alerted the night they first appear,
+    # then listed in the digest until they no longer show up (SB-2312). Only
+    # a full-scope submit records them; a narrowed run saw part of the scope.
+    from src.orchestrator.open_items import sync as sync_open_items
+
+    needs = {g.game_key: "result on the placeholder date" for g in plan.placeholder}
+    needs |= {g.game_key: "no bracket for the result" for g in plan.no_bracket}
+    new_items = set(
+        sync_open_items(
+            settings.open_items_path,
+            "results",
+            needs,
+            today,
+            write=submit and full_scope,
+        )
+    )
+    if needs:
+        typer.echo(f"Waiting for a person: {len(needs)}, new tonight: {len(new_items)}")
+
     def record(submitted_keys: list[str], still_missing: list[str]) -> None:
         if submit and full_scope:
             write_gap_state(state_path, today, found, submitted_keys, still_missing)
 
-    def alert(**fields: Any) -> None:
+    def alert(*, problem: bool, **fields: Any) -> None:
+        """#sb-alerts when a person must act; else #sb-notify, if anything was sent.
+
+        Items already alerted on an earlier night are left out: the digest
+        lists them (SB-2312).
+        """
+        if not problem and not fields.get("submitted"):
+            logger.info("completeness.quiet", waiting=len(needs))
+            return
         _send_alert(
             settings,
             build_completeness_report(
                 env=env,
                 found=counts(creates),
                 game_keys=[g.game_key for g in plan.send],
-                no_bracket=[g.game_key for g in plan.no_bracket],
-                placeholder=[g.game_key for g in plan.placeholder],
+                no_bracket=[
+                    g.game_key for g in plan.no_bracket if g.game_key in new_items
+                ],
+                placeholder=[
+                    g.game_key for g in plan.placeholder if g.game_key in new_items
+                ],
                 **fields,
             ),
             subject="[match-scraper-agent] Official results not in MT",
+            kind="alert" if problem else "notify",
         )
 
     if not creates:
@@ -1026,6 +1058,7 @@ def backfill(
         typer.echo(f"\nRefusing: {refused}.", err=True)
         record([], found)
         alert(
+            problem=True,
             repeats=[],
             still_missing=[],
             submitted=0,
@@ -1061,6 +1094,13 @@ def backfill(
     repeats = repeat_gaps([g.game_key for g in plan.send], state_path)
     record(sent, unlanded + send_failed + unsent)
     alert(
+        problem=bool(
+            send_failed
+            or repeats
+            or new_items
+            or not confirmed
+            or (confirmed and unlanded)
+        ),
         repeats=repeats,
         still_missing=unlanded if confirmed else [],
         submitted=len(sent),
@@ -1560,9 +1600,34 @@ def reconcile(
         typer.echo("\nNothing differs.")
         raise typer.Exit(code=0)
 
+    # Report-only findings wait for a person: alerted the week they first
+    # appear, then listed in the digest until they stop showing (SB-2312).
+    # Only the scheduled, full-scope submit records them.
+    from src.orchestrator.open_items import sync as sync_open_items
+
+    needs = {c.game_key: c.reason for c in reports}
+    needs |= {
+        r.match_id: "MT counts it as played; the feed does not have it"
+        for r in unknown_to_feed
+        if r.match_id
+    }
+    full_scope = not leagues and not only and since is None
+    new_items = set(
+        sync_open_items(
+            settings.open_items_path,
+            "reconcile",
+            needs,
+            today,
+            write=submit and full_scope,
+        )
+    )
+    if needs:
+        typer.echo(f"Waiting for a person: {len(needs)}, new: {len(new_items)}")
+
     report_only: dict[str, list[str]] = {}
     for change in reports:
-        report_only.setdefault(change.reason, []).append(change.game_key)
+        if change.game_key in new_items:
+            report_only.setdefault(change.reason, []).append(change.game_key)
 
     run_id = f"{datetime.now(UTC):%Y%m%dT%H%M%SZ}-{uuid.uuid4().hex[:8]}"
     log_path = Path(settings.reconcile_log_dir) / f"{run_id}.json"
@@ -1597,6 +1662,11 @@ def reconcile(
         return str(log_path)
 
     def alert(**fields: Any) -> None:
+        """#sb-alerts when a person must act; else #sb-notify, if anything was sent."""
+        problem = bool(fields.get("send_failed") or fields.get("refused") or new_items)
+        if not problem and not fields.get("sent"):
+            logger.info("reconcile.quiet", waiting=len(needs))
+            return
         _send_alert(
             settings,
             build_reconcile_report(
@@ -1604,10 +1674,15 @@ def reconcile(
                 totals=tally,
                 report_only=report_only,
                 overrides_person=[c.game_key for c in person],
-                mt_only=[r.match_id or str(r.id) for r in unknown_to_feed],
+                mt_only=[
+                    r.match_id or str(r.id)
+                    for r in unknown_to_feed
+                    if not r.match_id or r.match_id in new_items
+                ],
                 **fields,
             ),
             subject="[match-scraper-agent] MT matches disagree with the feed",
+            kind="alert" if problem else "notify",
         )
 
     if len(to_send) > max_changes:
@@ -2667,7 +2742,17 @@ def digest(
             as_of = date.fromisoformat(gap_state.get("day", ""))
         except ValueError:
             as_of = None
-    message = build_digest_report(summary, not_in_mt=not_in_mt, not_in_mt_as_of=as_of)
+    # Findings waiting for a person, each alerted once (SB-2312). Listed
+    # here, so the not-in-MT count leaves out the ones already listed.
+    from src.orchestrator.open_items import read_open
+
+    open_items = read_open(settings.open_items_path)
+    if not_in_mt is not None and open_items:
+        listed = {i.game_key for i in open_items if i.source == "results"}
+        not_in_mt = len(set(gap_state["still_missing"]) - listed)
+    message = build_digest_report(
+        summary, not_in_mt=not_in_mt, not_in_mt_as_of=as_of, open_items=open_items
+    )
     typer.echo(message)
 
     if not dry_run:

@@ -84,6 +84,7 @@ class World:
     events: list[FeedEvent] = []
     rows: list[SeasonRow] = []
     alerts: list[str] = []
+    notes: list[str] = []
     mt_reads: list[dict] = []
     mt_fails = False
     feed_leagues: list[list[str]] = []
@@ -108,6 +109,7 @@ def _fake_read_season(api_url, api_key, **kwargs):
 @pytest.fixture(autouse=True)
 def _isolated(monkeypatch, tmp_path):
     World.events, World.rows, World.alerts = [], [], []
+    World.notes = []
     World.mt_reads, World.mt_fails, World.feed_leagues = [], False, []
     FakeQueue.instances, FakeQueue.reachable, FakeQueue.fail_on = [], True, set()
     monkeypatch.setenv(
@@ -116,6 +118,7 @@ def _isolated(monkeypatch, tmp_path):
     monkeypatch.setenv("AGENT_QUEUE_NAME", "matches.prod")
     monkeypatch.setenv("AGENT_MISSING_TABLE_API_URL", "https://api.missingtable.com")
     monkeypatch.setenv("AGENT_RECONCILE_LOG_DIR", str(tmp_path / "reconcile"))
+    monkeypatch.setenv("AGENT_OPEN_ITEMS_PATH", str(tmp_path / "open-items.json"))
     monkeypatch.setenv("AGENT_ACADEMY_CONFERENCES", "New England")
     monkeypatch.delenv("AGENT_ACADEMY_TARGETS", raising=False)
     monkeypatch.delenv("AGENT_EXCHANGE_NAME", raising=False)
@@ -126,7 +129,12 @@ def _isolated(monkeypatch, tmp_path):
     monkeypatch.setattr(
         cli,
         "_send_alert",
-        lambda settings, message, subject: World.alerts.append(message) or True,
+        lambda settings, message, subject, kind="alert": (
+            World.alerts.append(message)
+            if kind == "alert"
+            else World.notes.append(message)
+        )
+        or True,
     )
     with freeze_time("2026-11-26 12:00:00"):
         yield
@@ -354,6 +362,38 @@ class TestSubmit:
         assert _published() == []
         assert len(World.alerts) == 1
         assert len(_logs(tmp_path)) == 1
+
+    def test_a_report_only_finding_alerts_the_first_week_only(self, tmp_path):
+        # SB-2312: it waits for a person; the digest lists it from then on.
+        World.events = [_event("1")]
+        World.rows = [_row("1", score_locked=True)]
+
+        _submit()
+        assert len(World.alerts) == 1
+        World.alerts = []
+        _submit()
+
+        assert World.alerts == [] and World.notes == []
+        items = json.loads((tmp_path / "open-items.json").read_text())["items"]
+        assert list(items) == ["reconcile:1"]
+
+    def test_a_correction_with_nothing_for_a_person_is_a_notification(self):
+        World.events = [_event("1")]
+        World.rows = [_row("1")]
+
+        _submit()
+
+        assert World.alerts == []
+        (note,) = World.notes
+        assert "1" in note
+
+    def test_a_narrowed_run_leaves_the_ledger_alone(self, tmp_path):
+        World.events = [_event("1")]
+        World.rows = [_row("1", score_locked=True)]
+
+        _submit("--only", "score")
+
+        assert not (tmp_path / "open-items.json").exists()
 
     def test_every_send_failing_exits_1(self):
         World.events = [_event("1")]
