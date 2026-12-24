@@ -57,7 +57,7 @@ class TestBuildReport:
             dry_run=False,
             now=now,
         )
-        assert "Match Scraper Report" in report
+        assert "Match Scraper: run needs attention" in report
         assert "u14\\-hg" in report
 
     def test_dry_run_shown_in_header(self) -> None:
@@ -90,7 +90,7 @@ class TestBuildReport:
             dry_run=False,
             now=now,
         )
-        assert "Submission Errors" in report
+        assert "Publish errors" in report
         assert "connection refused" in report
 
     def test_next_run_shown(self) -> None:
@@ -243,12 +243,12 @@ def _report(**overrides) -> str:
 
 class TestIngestFailuresSection:
     def test_a_clean_run_says_nothing_about_ingest(self) -> None:
-        assert "Ingest Failures" not in _report(ingest_failures=[])
+        assert "Rejected by MT" not in _report(ingest_failures=[])
 
     def test_omitting_the_argument_is_the_old_behaviour(self) -> None:
         # The report is built from several call sites and by tests; a missing
         # argument must degrade to what it said before, not raise.
-        assert "Ingest Failures" not in _report()
+        assert "Rejected by MT" not in _report()
 
     def test_rejected_matches_appear_next_to_submitted(self) -> None:
         # "1432 submitted, 0 errors" was the whole problem: publishing to the
@@ -293,213 +293,92 @@ class TestIngestFailuresSection:
         assert "Mystery FC" in report
 
 
-class TestTelegramLimit:
-    """SB-1015 — Telegram rejects a message over 4096 chars with a 400.
+class TestOnlyTheProblems:
+    """SB-2310 — the alert is the problems, one run line, and the next run.
 
-    The 2026-2027 season put 71 targets in the plan, which rendered a 4920-char
-    report, so every run reported nothing at all.
+    The report listed every target's lines; with the midweek reconcile that
+    was 380 lines, and the clamp, cutting from the bottom, cut the one section
+    that said why it was sent.
     """
 
-    def _skip_actions(self, n: int) -> list[dict]:
+    def _plan(self, n_scraped: int, n_skipped: int) -> RunPlan:
+        scraped = [
+            ScrapePlan(
+                target_key=f"u14-t{i}",
+                target_label=f"U14 Homegrown Bracket{i}",
+                action=ScrapeAction.RECONCILE,
+                reason="midweek reconcile",
+            )
+            for i in range(n_scraped)
+        ]
+        skipped = [
+            ScrapePlan(
+                target_key=f"u15-s{i}",
+                target_label=f"U15 Flex Skip{i}",
+                action=ScrapeAction.SKIP,
+                reason="Up to date",
+            )
+            for i in range(n_skipped)
+        ]
+        return RunPlan(plans=scraped + skipped, mt_api_status="ok")
+
+    def _actions(self, n: int) -> list[dict]:
         return [
             {
-                "action": "skip",
-                "detail": f"U15 Flex Bracket{i}: Up to date (30 matches, last played None)",
+                "action": "scrape",
+                "detail": f"U14 Homegrown Bracket{i}: Found 9 matches\nmore",
                 "dry_run": False,
             }
             for i in range(n)
         ]
 
-    def test_skip_actions_collapse_to_a_count(self) -> None:
-        now = datetime(2026, 9, 5, 20, 0, tzinfo=UTC)
-        report = build_report(
-            result_summary="Completed run",
-            actions=self._skip_actions(71),
-            matches_found=0,
-            matches_submitted=0,
-            scraped_matches=[],
-            submission_errors=[],
-            env="prod",
-            target=None,
-            dry_run=False,
-            now=now,
+    def test_per_target_lines_are_left_to_the_pod_log(self) -> None:
+        report = _report(
+            actions=self._actions(228),
+            scrape_plan=self._plan(228, 4),
+            ingest_failures=[_failure()],
+        )
+        assert "Bracket0" not in report
+        assert "Found 9 matches" not in report
+        assert "228 targets scraped, 4 up to date" in report
+
+    def test_the_problem_survives_a_huge_run(self) -> None:
+        # The 2026-12-24 case: 228 reconciled targets and a real problem.
+        report = _report(
+            actions=self._actions(228),
+            scrape_plan=self._plan(228, 4),
+            submission_errors=[{"match": "A vs B", "error": "broker down"}],
         )
         assert len(report) <= _TELEGRAM_MAX_CHARS
-        assert "71 target\\(s\\) up to date" in report
-        assert "Bracket0" not in report
+        assert "broker down" in report
+        assert "dropped" not in report
+        assert report.splitlines()[-1].startswith("*Next run:*")
 
-    def test_scraped_actions_are_still_listed(self) -> None:
-        now = datetime(2026, 9, 5, 20, 0, tzinfo=UTC)
-        report = build_report(
-            result_summary="Completed run",
-            actions=[
-                *self._skip_actions(70),
-                {
-                    "action": "scrape",
-                    "detail": "U14 Homegrown Northeast: 18 matches",
-                    "dry_run": False,
-                },
-            ],
-            matches_found=18,
-            matches_submitted=18,
-            scraped_matches=[_match()],
-            submission_errors=[],
-            env="prod",
-            target=None,
-            dry_run=False,
-            now=now,
-        )
-        assert "U14 Homegrown Northeast: 18 matches" in report
-        assert "70 target\\(s\\) up to date" in report
-
-    def test_long_report_is_clamped_and_keeps_the_footer(self) -> None:
-        now = datetime(2026, 9, 7, 12, 0, tzinfo=UTC)  # Monday
-        matches = [
-            _match(
-                home=f"Some Long Club Name FC {i}",
-                away=f"Another Long Club Name SC {i}",
-                match_date="2026-09-05",
-            )
-            for i in range(400)
+    def test_a_long_error_list_is_capped(self) -> None:
+        errors = [
+            {"match": f"Club {i} vs Club X", "error": "timeout"} for i in range(400)
         ]
-        report = build_report(
-            result_summary="Completed run",
-            actions=[
-                {
-                    "action": "scrape",
-                    "detail": f"U15 Flex Bracket{i}: scraped 12 matches",
-                    "dry_run": False,
-                }
-                for i in range(150)
-            ],
-            matches_found=400,
-            matches_submitted=400,
-            scraped_matches=matches,
-            submission_errors=[],
-            env="prod",
-            target=None,
-            dry_run=False,
-            now=now,
+        report = _report(submission_errors=errors)
+        assert "Publish errors \\(400\\)" in report
+        assert "Club 9 vs" in report
+        assert "Club 10 vs" not in report
+        assert "390 more in the pod log" in report
+
+    def test_mt_status_failure_is_named(self) -> None:
+        report = _report(mt_status="failed: 504 Gateway Timeout")
+        assert "MT status could not be read \\(504 Gateway Timeout\\)" in report
+
+    def test_without_a_plan_the_actions_are_counted(self) -> None:
+        report = _report(actions=[*self._actions(3), {"action": "skip"}])
+        assert "3 targets scraped" in report
+
+    def test_a_typical_alert_is_short(self) -> None:
+        report = _report(
+            actions=self._actions(228),
+            scrape_plan=self._plan(228, 4),
+            ingest_failures=[_failure()],
         )
-        assert len(report) <= _TELEGRAM_MAX_CHARS
-        assert "line\\(s\\) dropped" in report
-        assert report.splitlines()[-1].startswith("*Next run:*")
-
-    def test_plan_lists_only_the_targets_being_scraped(self) -> None:
-        now = datetime(2026, 9, 6, 6, 0, tzinfo=UTC)
-        plan = RunPlan(
-            plans=[
-                ScrapePlan(
-                    target_key="u14-hg",
-                    target_label="U14 Homegrown Northeast",
-                    action=ScrapeAction.SCORE_SYNC,
-                    reason="4 match(es) awaiting scores",
-                ),
-                *[
-                    ScrapePlan(
-                        target_key=f"u15-flex-{i}",
-                        target_label=f"U15 Flex Bracket{i}",
-                        action=ScrapeAction.SKIP,
-                        reason="Up to date (30 matches, last played None)",
-                    )
-                    for i in range(70)
-                ],
-            ],
-            mt_api_status="ok",
-        )
-        report = build_report(
-            result_summary="Completed run",
-            actions=[],
-            matches_found=0,
-            matches_submitted=0,
-            scraped_matches=[],
-            submission_errors=[],
-            env="prod",
-            target=None,
-            dry_run=False,
-            mt_status="ok",
-            scrape_plan=plan,
-            now=now,
-        )
-        assert len(report) <= _TELEGRAM_MAX_CHARS
-        assert "1 active, 70 skipped" in report
-        assert "U14 Homegrown Northeast" in report
-        assert "Bracket0" not in report
-
-
-class TestAHundredTargets:
-    """SB-1024 took the config from 71 targets to 112, and the first run of the
-    new ones is a FULL_SYNC apiece — the case SB-1015's collapse-the-skips
-    trick does not help with, because none of them are skips."""
-
-    def _plan(self, n: int) -> RunPlan:
-        return RunPlan(
-            plans=[
-                ScrapePlan(
-                    target_key=f"u16-hg-conference{i}",
-                    target_label=f"U16 Homegrown Conference {i}",
-                    action=ScrapeAction.FULL_SYNC,
-                    reason="No matches in MT — needs initial sync",
-                )
-                for i in range(n)
-            ],
-            mt_api_status="ok",
-        )
-
-    def test_a_backfill_run_still_sends(self) -> None:
-        now = datetime(2026, 9, 7, 6, 0, tzinfo=UTC)
-        report = build_report(
-            result_summary="Completed run",
-            actions=[
-                {
-                    "action": "scrape",
-                    "detail": f"U16 Homegrown Conference {i}: 132 matches",
-                    "dry_run": False,
-                }
-                for i in range(112)
-            ],
-            matches_found=8000,
-            matches_submitted=8000,
-            scraped_matches=[],
-            submission_errors=[],
-            env="prod",
-            target=None,
-            dry_run=False,
-            mt_status="ok",
-            scrape_plan=self._plan(112),
-            now=now,
-        )
-
-        assert len(report) <= _TELEGRAM_MAX_CHARS
-        assert "112 active, 0 skipped" in report
-        assert report.splitlines()[-1].startswith("*Next run:*")
-
-    def test_a_quiet_run_at_that_scale_is_short(self) -> None:
-        """Once the backfill lands they are all skips again, and the whole
-        report is a couple of lines."""
-        now = datetime(2026, 9, 14, 6, 0, tzinfo=UTC)
-        report = build_report(
-            result_summary="Completed run",
-            actions=[
-                {
-                    "action": "skip",
-                    "detail": f"target {i}: Up to date",
-                    "dry_run": False,
-                }
-                for i in range(112)
-            ],
-            matches_found=0,
-            matches_submitted=0,
-            scraped_matches=[],
-            submission_errors=[],
-            env="prod",
-            target=None,
-            dry_run=False,
-            now=now,
-        )
-
-        assert len(report) < 500
-        assert "112 target\\(s\\) up to date" in report
+        assert len(report.splitlines()) <= 12
 
 
 class TestBuildFailureReport:
@@ -617,7 +496,6 @@ class TestNeedsAttention:
         kwargs = {
             "submission_errors": [],
             "ingest_failures": [],
-            "protected_matches": [],
             "mt_status": "ok",
         }
         kwargs.update(overrides)
@@ -629,5 +507,4 @@ class TestNeedsAttention:
     def test_each_problem_needs_attention(self) -> None:
         assert self._call(submission_errors=[{"match": "a", "error": "b"}])
         assert self._call(ingest_failures=[{"raw_name": "X"}])
-        assert self._call(protected_matches=[{"home_team": "A"}])
         assert self._call(mt_status="failed: 504")

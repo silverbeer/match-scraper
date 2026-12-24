@@ -167,13 +167,14 @@ def _send_run_report(
     if not needs_attention(
         submission_errors=ctx._submission_errors,
         ingest_failures=ingest_failures,
-        protected_matches=ctx._protected_matches,
         mt_status=ctx._mt_status,
     ):
         logger.info(
             "alert.quiet",
             reason="nothing needs attention",
             repeat_failures=len(all_failures),
+            # Withheld until the feed scores them; the digest lists them.
+            protected=len(ctx._protected_matches),
         )
         return
 
@@ -185,7 +186,6 @@ def _send_run_report(
         scraped_matches=ctx._scraped_matches,
         submission_errors=ctx._submission_errors,
         ingest_failures=ingest_failures,
-        protected_matches=ctx._protected_matches,
         env=env,
         target=target,
         dry_run=ctx.dry_run,
