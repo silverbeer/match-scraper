@@ -145,6 +145,7 @@ fails.
 | Message | Kind | Sent when |
 |---|---|---|
 | Scores digest (`match-scraper-digest`) | notify | daily 23:30 ET: today's matches scored, matches played but still unscored, and the completeness count |
+| Activity summary | notify | after an agent run that changed MT: one total line ("MT updated: 14 new scores, 3 new fixtures, 2 moved") and one line per league with its conferences. The run reads MT for its dates before and after, waits up to `AGENT_ACTIVITY_SETTLE_SECONDS` (120) for the worker, and counts only the matches it scraped. A run that changed nothing sends nothing (SB-2311). `AGENT_ACTIVITY_SUMMARY=false` turns it off |
 | Run report | alert | a run has a problem: names missing-table rejected, publish errors, MT status failed. A few lines: the problems, one line for the run, the next run; per-target detail stays in the pod log (SB-2310). A match withheld because the feed has no score yet is not a problem and sends nothing; the digest lists it. A rejected name is reported once a day (`AGENT_ALERT_STATE_PATH` on the PVC), not on every run |
 | Run failed | alert | the agent crashed |
 | Completeness: results not in MT (`match-scraper-completeness`) | alert | nightly 22:40 ET, when a completed official result has no MT row, or one needs a person (result on the placeholder date) |

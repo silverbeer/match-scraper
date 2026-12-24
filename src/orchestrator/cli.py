@@ -200,6 +200,102 @@ def _send_run_report(
         mark_alerted(ingest_failures, settings.alert_state_path, today)
 
 
+def _activity_snapshot(settings: AgentSettings, ctx: Any, plan: Any) -> Any:
+    """MT's rows over the dates the run will scrape, before it sends anything.
+
+    Returns ``(window, rows by match id)``, or None when there is nothing to
+    compare: the summary is off, a dry run, no scraped target, or MT unread.
+    """
+    if not getattr(settings, "activity_summary", False) or settings.dry_run:
+        return None
+    from src.orchestrator.activity import index_rows, scrape_window
+
+    window = scrape_window(plan)
+    if window is None:
+        return None
+    try:
+        return window, index_rows(_read_activity_rows(ctx, window))
+    except Exception as exc:  # noqa: BLE001 — the summary is never worth a run
+        logger.warning("activity.snapshot_failed", error=str(exc))
+        return None
+
+
+def _read_activity_rows(ctx: Any, window: Any) -> list[Any]:
+    from src.orchestrator.completeness import fetch_mt_rows, mt_pages
+
+    start, end = window
+    return fetch_mt_rows(
+        ctx.missing_table_api_url, ctx.missing_table_api_key, mt_pages(start, end)
+    )
+
+
+def _send_activity_summary(
+    settings: AgentSettings, ctx: Any, result: Any, before: Any
+) -> None:
+    """Post what the run changed in MT to #sb-notify; nothing if it changed nothing.
+
+    The worker writes what the run sent a few seconds to minutes later, so MT
+    is re-read until two reads agree, for at most activity_settle_seconds.
+    Only the game keys the run scraped count (activity.mt_changes).
+    """
+    if before is None or not result.matches_submitted:
+        return
+    import time
+
+    from src.orchestrator.activity import (
+        build_activity_report,
+        index_rows,
+        mt_changes,
+    )
+
+    window, rows_before = before
+    scraped = {
+        str(m["external_match_id"])
+        for m in ctx._run_matches
+        if m.get("external_match_id")
+    }
+    if not scraped:
+        return
+
+    def read() -> list[Any]:
+        rows = index_rows(_read_activity_rows(ctx, window))
+        return mt_changes(rows_before, rows, scraped)
+
+    cap = getattr(settings, "activity_settle_seconds", 120.0)
+    step = min(15.0, cap) if cap > 0 else 0.0
+    try:
+        waited = step
+        time.sleep(step)
+        changes = read()
+        while waited < cap:
+            time.sleep(step)
+            waited += step
+            again = read()
+            if [(c.kind, c.game_key) for c in again] == [
+                (c.kind, c.game_key) for c in changes
+            ]:
+                break
+            changes = again
+    except Exception as exc:  # noqa: BLE001 — the summary is never worth a run
+        logger.warning("activity.read_failed", error=str(exc))
+        return
+
+    logger.info(
+        "activity.changes",
+        changes=len(changes),
+        scraped=len(scraped),
+        waited_seconds=waited,
+    )
+    if not changes:
+        return
+    _send_alert(
+        settings,
+        build_activity_report(changes),
+        subject="[match-scraper-agent] MT updated",
+        kind="notify",
+    )
+
+
 @app.command()
 def run(
     env: Annotated[
@@ -385,6 +481,10 @@ def run(
                 if journal:
                     logger.info("journal.loaded", run_id=journal.run_id)
 
+        # What MT holds before the run, to tell afterwards what it changed
+        # (SB-2311). Never fatal: a failed read costs the summary, not the run.
+        activity_before = _activity_snapshot(settings, ctx, plan)
+
         # Run the pipeline engine
         from src.orchestrator.engine import run_pipeline
 
@@ -452,6 +552,7 @@ def run(
         env=env,
         target=target,
     )
+    _send_activity_summary(settings, ctx, result, activity_before)
 
     structlog.contextvars.unbind_contextvars("run_id", "env")
 
