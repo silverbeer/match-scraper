@@ -131,22 +131,31 @@ All three exit 10 for "this is the finding", never non-zero for a crash. A
 finding Kubernetes reads as a failed Job gets retried, and the signal disappears
 into a restart loop.
 
-## What reaches Telegram
+## Where messages go
 
-Only what needs a person, plus one daily digest (SB-1679). The run report used
-to go out after every run, about fifty a week, nearly all saying "up to date",
-and the alerts that mattered were ignored along with it.
+Slack, by kind (SB-2079, SB-2309). `AGENT_ALERT_CHANNEL=telegram` sends both
+kinds to the one Telegram chat instead. Every send falls back to email when it
+fails.
 
-| Message | Sent when |
-|---|---|
-| Scores digest (`match-scraper-digest`) | daily 23:30 ET: today's matches scored, and matches played but still unscored (today, and the last 7 days) |
-| Run report | only when a run has a problem: names missing-table rejected, publish errors, MT status failed, live scores withheld. A rejected name is reported once a day (`AGENT_ALERT_STATE_PATH` on the PVC), not on every run |
-| Run failed | the agent crashed |
-| Watchdog | no successful run in 8h |
-| Score canary | Monday: games played and none scored, or a feed is missing |
-| Release watch | a new season's schedule is published |
-| Fest schedule watch | the MLS NEXT Fest schedule is published (SB-1774). The one alert sent **everywhere at once**: Telegram, Slack `#sb-alerts` with `@channel` (when `AGENT_SLACK_BOT_TOKEN` is set) and email (when `AGENT_RESEND_API_KEY` is set). Once, then the probe stops. A sustained outage of all three Fest pages alerts once on Telegram |
-| Audit processor | a match is in MT but no longer in the feed (manual review). Per-team audit findings are not sent |
+- **#sb-alerts** (`slack_alert_channel`): **alerts**, where a person must act.
+- **#sb-notify** (`slack_notify_channel`, private: the sb-agent bot must be a
+  member): **notifications**, which inform and ask nothing. A notification
+  #sb-notify refuses is posted to #sb-alerts instead of being lost.
+
+| Message | Kind | Sent when |
+|---|---|---|
+| Scores digest (`match-scraper-digest`) | notify | daily 23:30 ET: today's matches scored, matches played but still unscored, and the completeness count |
+| Run report | alert | a run has a problem: names missing-table rejected, publish errors, MT status failed, live scores withheld. A rejected name is reported once a day (`AGENT_ALERT_STATE_PATH` on the PVC), not on every run |
+| Run failed | alert | the agent crashed |
+| Completeness: results not in MT (`match-scraper-completeness`) | alert | nightly 22:40 ET, when a completed official result has no MT row, or one needs a person (result on the placeholder date) |
+| Completeness: fixtures not in MT | alert | same job: a fixture failed to send or did not land, a refusal, or no bracket |
+| Reconcile (`match-scraper-reconcile`) | alert | Monday: MT disagrees with the feed |
+| Watchdog | alert | no successful run in 8h |
+| Score canary | alert | Monday: games played and none scored, or a feed is missing |
+| Release watch | alert | a new season's schedule is published |
+| Fest schedule watch | alert | the MLS NEXT Fest schedule is published (SB-1774). The one alert sent **everywhere at once**: Telegram, Slack `#sb-alerts` with `@channel` (when `AGENT_SLACK_BOT_TOKEN` is set) and email (when `AGENT_RESEND_API_KEY` is set). Once, then the probe stops. A sustained outage of all three Fest pages alerts once |
+| "Could not run" (backfill, fixtures, reconcile, digest) | alert | the job itself failed |
+| Audit processor | alert | a match is in MT but no longer in the feed (manual review). Per-team audit findings are not sent. The audit CronJobs are not deployed |
 
 A quiet run sends nothing. Silence is safe to read as healthy because the
 watchdog speaks when runs stop.

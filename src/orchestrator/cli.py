@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import UTC
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Any, NoReturn
+from typing import TYPE_CHECKING, Annotated, Any, Literal, NoReturn
 
 import structlog
 import typer
@@ -2294,13 +2294,24 @@ def _alert_configured(settings: AgentSettings) -> bool:
     return bool(settings.telegram_bot_token and settings.telegram_chat_id)
 
 
-def _send_alert(settings: AgentSettings, message: str, *, subject: str) -> bool:
+def _send_alert(
+    settings: AgentSettings,
+    message: str,
+    *,
+    subject: str,
+    kind: Literal["alert", "notify"] = "alert",
+) -> bool:
     """
-    Send one alert to settings.alert_channel, falling back to email on failure.
+    Send one message to settings.alert_channel, falling back to email on failure.
 
     Every builder writes Telegram MarkdownV2; for Slack it is translated at send
     time (SB-2079), so the builders stay channel-blind. Returns whether the
     alert channel itself accepted the message.
+
+    ``kind`` says whether a person must act ("alert", #sb-alerts) or the
+    message only informs ("notify", #sb-notify; SB-2309). A notification
+    #sb-notify refuses — the bot not invited, say — goes to #sb-alerts rather
+    than nowhere. Telegram has one chat and takes both.
     """
     if not _alert_configured(settings):
         logger.debug("alert.skipped", channel=settings.alert_channel)
@@ -2309,7 +2320,12 @@ def _send_alert(settings: AgentSettings, message: str, *, subject: str) -> bool:
     if settings.alert_channel == "slack":
         from src.orchestrator.slack_format import mdv2_to_slack
 
-        if _send_slack_message(settings, mdv2_to_slack(message)):
+        text = mdv2_to_slack(message)
+        notify = getattr(settings, "slack_notify_channel", "")
+        if kind == "notify" and notify:
+            if _send_slack_message(settings, text, channel=notify):
+                return True
+        if _send_slack_message(settings, text):
             return True
         _send_email_alert(
             settings,
@@ -2344,9 +2360,12 @@ def _send_telegram(settings: AgentSettings, message: str, *, subject: str) -> bo
         return False
 
 
-def _send_slack_message(settings: AgentSettings, text: str) -> bool:
+def _send_slack_message(
+    settings: AgentSettings, text: str, *, channel: str | None = None
+) -> bool:
     """
-    Post one message to the Slack alert channel. No-op without a bot token.
+    Post one message to Slack: ``channel``, else the alert channel. No-op
+    without a bot token.
 
     Every alert comes here when alert_channel is "slack" (SB-2079); the Fest
     release also posts here directly, with an @channel ping (SB-1774). Never
@@ -2358,21 +2377,22 @@ def _send_slack_message(settings: AgentSettings, text: str) -> bool:
 
     import httpx
 
+    target = channel or settings.slack_alert_channel
     try:
         response = httpx.post(
             "https://slack.com/api/chat.postMessage",
             headers={"Authorization": f"Bearer {settings.slack_bot_token}"},
-            json={"channel": settings.slack_alert_channel, "text": text},
+            json={"channel": target, "text": text},
             timeout=10.0,
         )
         response.raise_for_status()
         body = response.json()
         if not body.get("ok"):
             raise RuntimeError(f"slack error: {body.get('error', 'unknown')}")
-        logger.info("slack.sent", channel=settings.slack_alert_channel)
+        logger.info("slack.sent", channel=target)
         return True
     except Exception as exc:
-        logger.warning("slack.failed", error=str(exc))
+        logger.warning("slack.failed", channel=target, error=str(exc))
         return False
 
 
@@ -2550,7 +2570,12 @@ def digest(
     typer.echo(message)
 
     if not dry_run:
-        _send_alert(settings, message, subject="[match-scraper-agent] Scores digest")
+        _send_alert(
+            settings,
+            message,
+            subject="[match-scraper-agent] Scores digest",
+            kind="notify",
+        )
 
 
 @app.command()

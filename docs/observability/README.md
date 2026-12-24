@@ -4,9 +4,10 @@ What is actually running today, and what is not.
 
 ## Alerts: Telegram
 
-The only live signal is Telegram. The deployed CronJobs send a message only when
-something needs a person (plus one daily scores digest). The full list of
-messages and when each fires is in [`k3s/README.md`, "What reaches Telegram"](../../k3s/README.md#what-reaches-telegram).
+The live signal is Slack. Alerts, sent only when something needs a person, go to
+#sb-alerts; notifications, such as the daily scores digest, go to #sb-notify
+(SB-2309). The full list of messages and when each fires is in
+[`k3s/README.md`, "Where messages go"](../../k3s/README.md#where-messages-go).
 
 Logs are whatever `kubectl logs` shows for the CronJob pods. Nothing ships them
 anywhere.

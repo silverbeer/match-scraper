@@ -103,3 +103,59 @@ class TestSendAlert:
             settings = _settings(alert_channel=channel, **{missing: ""})
             assert _send_alert(settings, "hi", subject="s") is False
         slack.assert_not_called()
+
+
+class TestNotifyChannel:
+    """Notifications go to #sb-notify, alerts stay in #sb-alerts (SB-2309)."""
+
+    def test_default_notify_channel_is_sb_notify(self):
+        assert AgentSettings().slack_notify_channel == "C0CPKKTJQ02"
+
+    def test_an_alert_uses_the_alert_channel(self):
+        slack = MagicMock(return_value=True)
+        with patch("src.orchestrator.cli._send_slack_message", slack):
+            _send_alert(_settings(slack_notify_channel="N"), "x", subject="s")
+        assert slack.call_args.kwargs.get("channel") is None
+
+    def test_a_notification_uses_the_notify_channel(self):
+        slack = MagicMock(return_value=True)
+        with patch("src.orchestrator.cli._send_slack_message", slack):
+            assert _send_alert(
+                _settings(slack_notify_channel="N"), "x", subject="s", kind="notify"
+            )
+        slack.assert_called_once()
+        assert slack.call_args.kwargs["channel"] == "N"
+
+    def test_a_refused_notification_falls_back_to_the_alert_channel(self):
+        # The bot not invited to #sb-notify: post in #sb-alerts, not nowhere.
+        slack = MagicMock(side_effect=[False, True])
+        email = MagicMock()
+        with (
+            patch("src.orchestrator.cli._send_slack_message", slack),
+            patch("src.orchestrator.cli._send_email_alert", email),
+        ):
+            assert _send_alert(
+                _settings(slack_notify_channel="N"), "x", subject="s", kind="notify"
+            )
+        assert [c.kwargs.get("channel") for c in slack.call_args_list] == ["N", None]
+        email.assert_not_called()
+
+    def test_no_notify_channel_means_the_alert_channel(self):
+        slack = MagicMock(return_value=True)
+        with patch("src.orchestrator.cli._send_slack_message", slack):
+            _send_alert(
+                _settings(slack_notify_channel=""), "x", subject="s", kind="notify"
+            )
+        slack.assert_called_once()
+        assert slack.call_args.kwargs.get("channel") is None
+
+    def test_slack_message_posts_to_the_given_channel(self):
+        response = MagicMock()
+        response.json.return_value = {"ok": True}
+        with patch("httpx.post", return_value=response) as post:
+            from src.orchestrator.cli import _send_slack_message
+
+            settings = SimpleNamespace(slack_bot_token="xoxb", slack_alert_channel="A")
+            assert _send_slack_message(settings, "hi", channel="N")
+            assert _send_slack_message(settings, "hi")
+        assert [c.kwargs["json"]["channel"] for c in post.call_args_list] == ["N", "A"]

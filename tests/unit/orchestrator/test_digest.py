@@ -125,13 +125,16 @@ class TestBuildDigestReport:
 class TestDigestCommand:
     def _run(self, matches=None, error: Exception | None = None):
         sent: list[str] = []
+        self.kinds: list[str] = []
         fetch = MagicMock(return_value=matches or [], side_effect=error)
+
+        def send(_s, msg, **k):
+            sent.append(msg)
+            self.kinds.append(k.get("kind", "alert"))
+
         with (
             patch("src.orchestrator.digest.fetch_recent_matches", fetch),
-            patch(
-                "src.orchestrator.cli._send_alert",
-                side_effect=lambda _s, msg, **_k: sent.append(msg),
-            ),
+            patch("src.orchestrator.cli._send_alert", side_effect=send),
             patch("src.orchestrator.settings.AgentSettings", MagicMock()),
         ):
             try:
@@ -145,6 +148,8 @@ class TestDigestCommand:
         assert code == 0
         assert len(sent) == 1
         assert "Scores digest" in sent[0]
+        # Informs, asks nothing: #sb-notify, not #sb-alerts (SB-2309).
+        assert self.kinds == ["notify"]
 
     def test_fetch_failure_alerts_and_exits_nonzero(self) -> None:
         """A digest that silently said zero would read as "all scores in"."""
@@ -152,6 +157,7 @@ class TestDigestCommand:
         assert code == 1
         assert len(sent) == 1
         assert "digest failed" in sent[0]
+        assert self.kinds == ["alert"]
 
 
 class TestNotInMtLine:
