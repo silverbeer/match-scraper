@@ -73,3 +73,10 @@ def test_mt_failure_sends(tmp_path, channel):
 def test_rejected_name_alerts_once_a_day(tmp_path, channel):
     assert _send(tmp_path, _ctx(), [FAILURE], channel) == 1
     assert _send(tmp_path, _ctx(), [FAILURE], channel) == 0
+
+
+def test_withheld_scores_alone_send_nothing(tmp_path, channel):
+    # The feed has not scored a played match yet: the protection working, not
+    # a problem. It fired 44 of 57 #sb-alerts messages in December (SB-2310).
+    protected = [{"home_team": "Rhode Island Surf SC", "away_team": "NEFC South"}]
+    assert _send(tmp_path, _ctx(_protected_matches=protected), [], channel) == 0

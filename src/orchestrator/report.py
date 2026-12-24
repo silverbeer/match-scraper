@@ -30,23 +30,23 @@ def needs_attention(
     *,
     submission_errors: list[dict[str, str]],
     ingest_failures: list[dict[str, Any]] | None,
-    protected_matches: list[dict[str, Any]] | None,
     mt_status: str,
 ) -> bool:
-    """Whether a run's report is worth a Telegram message (SB-1679).
+    """Whether a run's report is worth an alert (SB-1679, SB-2310).
 
     The report used to go out after every run — about fifty a week — and nearly
     all of them said "up to date". The few that needed someone looked the same,
     so the channel was ignored, alerts included. A run now speaks only when a
     person has something to do; "are the scores coming in" is the daily
     digest's job (src/orchestrator/digest.py).
+
+    A match withheld because the feed has no score yet ("live score
+    protected") is not one: it is the protection working, nobody can act on
+    it, and the digest already lists matches played but unscored. It kept
+    the report firing on 44 of 57 #sb-alerts messages in 4½ days of
+    December 2026, 21 of them one Saturday (SB-2310).
     """
-    return bool(
-        submission_errors
-        or ingest_failures
-        or protected_matches
-        or mt_status.startswith("failed:")
-    )
+    return bool(submission_errors or ingest_failures or mt_status.startswith("failed:"))
 
 
 def build_report(
@@ -58,7 +58,6 @@ def build_report(
     scraped_matches: list[dict[str, Any]],
     submission_errors: list[dict[str, str]],
     ingest_failures: list[dict[str, Any]] | None = None,
-    protected_matches: list[dict[str, Any]] | None = None,
     env: str,
     target: str | None,
     dry_run: bool,
@@ -66,195 +65,102 @@ def build_report(
     scrape_plan: Any = None,
     now: datetime | None = None,
 ) -> str:
-    """Build a MarkdownV2-formatted run summary report.
+    """Build the MarkdownV2 alert for a run that needs a person.
+
+    Only the problems, a one-line summary of the run, and when it runs next
+    (SB-2310). The per-target lines ("Found 9 matches", "No matches found",
+    hundreds a run once the midweek reconcile covers every bracket) are in the
+    pod log: in the message they were most of the text, and the clamp, which
+    cuts from the bottom, cut the problem that triggered it.
 
     Args:
-        result_summary: Agent's summary string.
-        actions: List of AgentAction dicts (action, detail, dry_run).
+        result_summary: Agent's summary string (not shown; kept for callers).
+        actions: AgentAction dicts; counted, not listed.
         matches_found: Total matches found by scraper.
         matches_submitted: Total matches submitted to queue.
-        scraped_matches: Raw match dicts from RunContext._scraped_matches.
-        submission_errors: Error dicts from RunContext._submission_errors.
-            These are RabbitMQ PUBLISH failures only — see ingest_failures.
+        scraped_matches: Raw match dicts (not listed; kept for callers).
+        submission_errors: RabbitMQ publish failures.
         ingest_failures: Rows from missing-table's /api/admin/ingest-failures
-            (SB-829). Publishing to the queue succeeds whether or not
-            missing-table can resolve the names, so without these a run that
-            landed nothing still reports as green.
+            (SB-829): published, then rejected by missing-table.
         env: Environment name (local, prod).
         target: Target filter name or None.
         dry_run: Whether this was a dry run.
+        mt_status: "ok", or "failed: ..." when MT status could not be read.
+        scrape_plan: The RunPlan, for the one-line count.
         now: Override current time (for testing). Defaults to UTC now.
 
     Returns:
-        MarkdownV2-formatted report string ready for Telegram.
+        MarkdownV2-formatted alert ready to send.
     """
+    del result_summary, scraped_matches  # in the pod log, not the alert
     now = now or datetime.now(tz=UTC)
     lines: list[str] = []
 
     # --- Header ---
-    lines.append("*Match Scraper Report*")
+    lines.append("*Match Scraper: run needs attention*")
     local = now.astimezone(_DISPLAY_TZ)
     tz_abbr = local.strftime("%Z")  # EDT or EST
-    ts = escape(local.strftime(f"%Y-%m-%d %-I:%M %p {tz_abbr}"))
-    target_label = escape(target) if target else "all targets"
-    header_parts = [ts]
+    header_parts = [escape(local.strftime(f"%Y-%m-%d %-I:%M %p {tz_abbr}"))]
     if target:
-        header_parts.append(target_label)
+        header_parts.append(escape(target))
+    if env != "prod":
+        header_parts.append(escape(env))
     if dry_run:
         header_parts.append("DRY RUN")
     lines.append(f"_{' · '.join(header_parts)}_")
     lines.append("")
 
-    # --- Scrape Plan ---
-    if scrape_plan and hasattr(scrape_plan, "plans"):
-        # Skipped targets are the count in the header line and nothing more.
-        # There are 70-odd of them on a quiet run, each saying the same
-        # "up to date" — listing them is most of what pushed the message past
-        # Telegram's limit, and none of it is news.
-        # Midweek reconciles are the same: every quiet target gets one, so
-        # they are a count too (SB-1348).
-        plan_parts = []
-        for p in scrape_plan.plans:
-            if p.action.value in ("skip", "reconcile"):
-                continue
-            icon = {
-                "full_sync": "🔄",
-                "score_sync": "🎯",
-                "kickoff_sync": "⏰",
-            }.get(p.action.value, "•")
-            plan_parts.append(f"  {icon} {escape(p.target_label)}: {escape(p.reason)}")
-        if mt_status.startswith("failed:"):
-            lines.append(escape("⚠️ MT status FAILED — full-season fallback"))
-        else:
-            skipped = sum(1 for p in scrape_plan.plans if p.action.value == "skip")
-            active = len(scrape_plan.plans) - skipped
-            lines.append(escape(f"📡 Smart scrape: {active} active, {skipped} skipped"))
-            reconciled = sum(
-                1 for p in scrape_plan.plans if p.action.value == "reconcile"
-            )
-            if reconciled:
-                lines.append(escape(f"  🔁 {reconciled} reconciled midweek"))
-        for part in plan_parts:
-            lines.append(part)
-    elif mt_status.startswith("failed:"):
-        lines.append(escape("⚠️ MT status FAILED — full-season fallback"))
-    elif target:
-        lines.append(escape("📡 Targeted run (no plan)"))
-    lines.append("")
+    # --- Problems first: they are why this was sent ---
+    if mt_status.startswith("failed:"):
+        lines.append(escape(f"⚠️ MT status could not be read ({mt_status[7:].strip()})"))
+        lines.append(escape("  The run fell back to a full-season scrape."))
+        lines.append("")
 
-    # --- Actions Taken ---
-    # One line per skipped target repeats the scrape plan it was computed from,
-    # so they are collapsed to a count here for the same reason (SB-1015).
-    skipped = 0
-    for action in actions:
-        if action.get("action") == "skip":
-            skipped += 1
-            continue
-        prefix = escape("[DRY RUN] ") if action.get("dry_run") else ""
-        icon = _action_icon(action.get("action", ""))
-        # Use only the first line — full match list lives in the pod logs
-        detail_str = action.get("detail", "")
-        detail = escape(detail_str.split("\n")[0])
-        lines.append(f"{icon} {prefix}{detail}")
-
-    if skipped:
-        lines.append(f"⏭️ {escape(f'{skipped} target(s) up to date')}")
-
-    if not actions:
-        lines.append(escape("No actions taken."))
-    lines.append("")
-
-    # --- Match Summary ---
-    failures = ingest_failures or []
-    dropped = sum(f.get("match_count", 0) for f in failures)
-
-    completed = sum(1 for m in scraped_matches if m.get("match_status") == "completed")
-    scheduled = sum(1 for m in scraped_matches if m.get("match_status") == "scheduled")
-    tbd = sum(1 for m in scraped_matches if m.get("match_status") == "tbd")
-    postponed = sum(1 for m in scraped_matches if m.get("match_status") == "postponed")
-    error_count = len(submission_errors)
-
-    summary_parts = [
-        escape(f"{matches_found} found"),
-        escape(f"{matches_submitted} submitted"),
-    ]
-    if error_count:
-        summary_parts.append(escape(f"{error_count} errors"))
-    if dropped:
-        # Sits next to "submitted" deliberately. Submitted-but-dropped is the
-        # gap this whole section exists to close, and the two numbers only
-        # mean anything side by side.
-        summary_parts.append(escape(f"{dropped} rejected by MT"))
-    lines.append(f"*Matches:* {' · '.join(summary_parts)}")
-
-    no_kickoff = sum(
-        1
-        for m in scraped_matches
-        if m.get("match_time") is None and m.get("match_status") in ("scheduled", "tbd")
-    )
-
-    status_parts = []
-    if completed:
-        status_parts.append(escape(f"{completed} completed"))
-    if scheduled:
-        status_parts.append(escape(f"{scheduled} scheduled"))
-    if tbd:
-        status_parts.append(escape(f"{tbd} tbd"))
-    if postponed:
-        status_parts.append(escape(f"{postponed} postponed"))
-    if no_kickoff:
-        status_parts.append(escape(f"{no_kickoff} no time"))
-    if status_parts:
-        lines.append(f"  {' · '.join(status_parts)}")
-    lines.append("")
-
-    # --- Submission Errors ---
     if submission_errors:
-        lines.append(f"*Submission Errors \\({escape(str(error_count))}\\):*")
-        for err in submission_errors:
+        n = len(submission_errors)
+        lines.append(f"*Publish errors \\({escape(str(n))}\\):*")
+        for err in submission_errors[:_LIST_CAP]:
             match = escape(err.get("match", "unknown"))
             error = escape(err.get("error", "unknown"))
             lines.append(f"  • {match} — {error}")
+        if n > _LIST_CAP:
+            lines.append(escape(f"  … {n - _LIST_CAP} more in the pod log"))
         lines.append("")
 
-    # --- Ingest Failures (missing-table side) ---
+    failures = ingest_failures or []
+    rejected = sum(f.get("match_count", 0) for f in failures)
     if failures:
         lines.append(
-            f"*Ingest Failures \\({escape(str(len(failures)))} names, {escape(str(dropped))} matches\\):*"
+            f"*Rejected by MT \\({escape(str(len(failures)))} names, "
+            f"{escape(str(rejected))} matches\\):*"
         )
-        lines.append(escape("  Matches published but rejected by missing-table."))
-        for f in failures:
+        for f in failures[:_LIST_CAP]:
             name = escape(str(f.get("raw_name", "unknown")))
             kind = escape(str(f.get("kind", "name")))
             count = escape(str(f.get("match_count", 0)))
             lines.append(f"  • {kind}: {name} ×{count}")
-        # The fix is one command per line above, so say which one rather than
-        # leaving the reader to remember it.
+        if len(failures) > _LIST_CAP:
+            lines.append(escape(f"  … {len(failures) - _LIST_CAP} more in the pod log"))
+        # The fix is one command per line above, so say which one.
         lines.append(escape('  Fix a team name: mt team alias add <team> "<name>"'))
         lines.append("")
 
-    # --- Live Score Protected ---
-    protected = protected_matches or []
-    if protected:
-        n = len(protected)
-        lines.append(f"*Live Score Protected \\({escape(str(n))}\\):*")
-        lines.append(
-            escape(
-                "  ⚠️ mlssoccer.com not yet updated — withheld to protect MT live scores"
-            )
-        )
-        lines.append(
-            escape(
-                "  Run 'audit' after mlssoccer.com posts scores to detect any discrepancies"
-            )
-        )
-        for m in sorted(protected, key=lambda x: x.get("match_date", "")):
-            md = escape(m.get("match_date", "?"))
-            home = escape(m.get("home_team", "?"))
-            away = escape(m.get("away_team", "?"))
-            status = escape(m.get("match_status", "?"))
-            lines.append(f"  • {md} {home} vs {away} \\[{status}\\]")
-        lines.append("")
+    # --- The run, in one line ---
+    plans = list(getattr(scrape_plan, "plans", []) or [])
+    if plans:
+        skipped = sum(1 for p in plans if p.action.value == "skip")
+        scope = f"{len(plans) - skipped} targets scraped, {skipped} up to date"
+    else:
+        scraped = sum(1 for a in actions if a.get("action") != "skip")
+        scope = f"{scraped} targets scraped"
+    run_parts = [scope, f"{matches_found} found", f"{matches_submitted} submitted"]
+    if rejected:
+        # Next to "submitted" on purpose: submitted-but-rejected is the gap
+        # the ingest check exists to close (SB-831).
+        run_parts.append(f"{rejected} rejected by MT")
+    lines.append(escape("Run: " + " · ".join(run_parts)))
+    lines.append(escape("Detail: the match-scraper-agent pod log."))
+    lines.append("")
 
     # --- Next Run ---
     next_run, delta = _next_scheduled_run(now)
@@ -265,6 +171,11 @@ def build_report(
     footer = f"*Next run:* {next_str} \\(in {escape(delta_str)}\\)"
 
     return "\n".join(_clamp_to_telegram_limit(lines, footer))
+
+
+# Rows listed per problem section; the rest is a count. A run that fails to
+# publish fails for every match, and a list of 400 says no more than ten.
+_LIST_CAP = 10
 
 
 def _clamp_to_telegram_limit(body: list[str], footer: str) -> list[str]:
@@ -338,11 +249,6 @@ def _format_delta(delta: timedelta) -> str:
     if hours:
         return f"{hours}h {minutes}m"
     return f"{minutes}m"
-
-
-def _action_icon(action: str) -> str:
-    """Map action type to an emoji icon."""
-    return {"scrape": "✅", "submit": "✅", "skip": "⏭️"}.get(action, "•")
 
 
 def build_release_report(

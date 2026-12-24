@@ -145,7 +145,7 @@ fails.
 | Message | Kind | Sent when |
 |---|---|---|
 | Scores digest (`match-scraper-digest`) | notify | daily 23:30 ET: today's matches scored, matches played but still unscored, and the completeness count |
-| Run report | alert | a run has a problem: names missing-table rejected, publish errors, MT status failed, live scores withheld. A rejected name is reported once a day (`AGENT_ALERT_STATE_PATH` on the PVC), not on every run |
+| Run report | alert | a run has a problem: names missing-table rejected, publish errors, MT status failed. A few lines: the problems, one line for the run, the next run; per-target detail stays in the pod log (SB-2310). A match withheld because the feed has no score yet is not a problem and sends nothing; the digest lists it. A rejected name is reported once a day (`AGENT_ALERT_STATE_PATH` on the PVC), not on every run |
 | Run failed | alert | the agent crashed |
 | Completeness: results not in MT (`match-scraper-completeness`) | alert | nightly 22:40 ET, when a completed official result has no MT row, or one needs a person (result on the placeholder date) |
 | Completeness: fixtures not in MT | alert | same job: a fixture failed to send or did not land, a refusal, or no bracket |
