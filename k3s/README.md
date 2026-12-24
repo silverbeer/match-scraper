@@ -166,6 +166,29 @@ backfill and reconcile write it.
 A quiet run sends nothing. Silence is safe to read as healthy because the
 watchdog speaks when runs stop.
 
+### Investigating an alert
+
+Every alert (never a notification) is saved as a record in
+`/data/agent-state/alerts/<id>.json` (`AGENT_ALERT_RECORDS_PATH`; off with
+`AGENT_ALERT_RECORDS=false`) and ends with its ID (SB-2313):
+
+```
+Investigate: /investigate-alert a-20261224-0340-3f1c
+```
+
+Paste that line into a Claude Code session in this repo. The project skill
+`.claude/skills/investigate-alert` reads the record with
+`scripts/alert-record.sh brief <id>` (a short-lived, read-only pod with the PVC
+mounted), follows the runbook for the alert's kind, and ends with a diagnosis
+and one proposed action; prod writes still need a dry run and your yes.
+
+A record holds the message, the pod that sent it (its log is the detail), the
+structured context (game keys, names, errors) and a **fingerprint**: the alert
+kind plus its sorted subject keys, no timestamps. The same problem on two
+nights has two IDs and one fingerprint, and the brief says it was seen before.
+Records are pruned after 60 days, and to 500 at most. A job without the PVC
+(score canary, QoP) sends its alerts without an ID.
+
 ## What is NOT deployed, deliberately
 
 | Manifest | Why |
@@ -200,6 +223,8 @@ Both CronJobs mount the `agent-state` PVC at `/data/agent-state`:
 
 * `journal.json` — the previous run's per-target results. Feeds the modifier rules; without it a failed target is never retried (SB-555).
 * `release-watch.json` — which targets have already been announced. Without it the watcher re-announces every 30 minutes (SB-554).
+* `open-items.json` — findings waiting for a person, alerted once (SB-2312).
+* `alerts/` — one record per alert, for `/investigate-alert` (SB-2313).
 
 Setting `AGENT_JOURNAL_S3_BUCKET` switches both to S3 instead. The cluster has no AWS credentials, so the PVC is the live path.
 

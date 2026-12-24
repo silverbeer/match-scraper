@@ -85,6 +85,8 @@ class World:
     rows: list[SeasonRow] = []
     alerts: list[str] = []
     notes: list[str] = []
+    # The record fields of each alert: alert_kind, keys, context (SB-2313).
+    meta: list[dict] = []
     mt_reads: list[dict] = []
     mt_fails = False
     feed_leagues: list[list[str]] = []
@@ -110,6 +112,7 @@ def _fake_read_season(api_url, api_key, **kwargs):
 def _isolated(monkeypatch, tmp_path):
     World.events, World.rows, World.alerts = [], [], []
     World.notes = []
+    World.meta = []
     World.mt_reads, World.mt_fails, World.feed_leagues = [], False, []
     FakeQueue.instances, FakeQueue.reachable, FakeQueue.fail_on = [], True, set()
     monkeypatch.setenv(
@@ -129,11 +132,12 @@ def _isolated(monkeypatch, tmp_path):
     monkeypatch.setattr(
         cli,
         "_send_alert",
-        lambda settings, message, subject, kind="alert": (
+        lambda settings, message, subject, kind="alert", **record: (
             World.alerts.append(message)
             if kind == "alert"
             else World.notes.append(message)
         )
+        or World.meta.append(record)
         or True,
     )
     with freeze_time("2026-11-26 12:00:00"):

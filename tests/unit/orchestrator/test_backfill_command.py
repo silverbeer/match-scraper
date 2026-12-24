@@ -97,6 +97,8 @@ class World:
     land_on_submit = True
     alerts: list[str] = []
     notes: list[str] = []
+    # The record fields of each alert: alert_kind, keys, context (SB-2313).
+    meta: list[dict] = []
     mt_reads = 0
     # Raise on these reads (1-based): an MT outage.
     fail_reads: set[int] = set()
@@ -127,6 +129,7 @@ def _isolated(monkeypatch, tmp_path):
     World.events, World.rows, World.landed = [], [], set()
     World.land_on_submit, World.alerts, World.mt_reads = True, [], 0
     World.notes = []
+    World.meta = []
     World.fail_reads = set()
     FakeQueue.instances, FakeQueue.reachable, FakeQueue.fail_on = [], True, set()
     monkeypatch.setenv(
@@ -145,11 +148,12 @@ def _isolated(monkeypatch, tmp_path):
     monkeypatch.setattr(
         cli,
         "_send_alert",
-        lambda settings, message, subject, kind="alert": (
+        lambda settings, message, subject, kind="alert", **record: (
             World.alerts.append(message)
             if kind == "alert"
             else World.notes.append(message)
         )
+        or World.meta.append(record)
         or True,
     )
     with freeze_time("2026-11-26 12:00:00"):
@@ -441,6 +445,11 @@ class TestNeedsAPerson:
         (alert,) = World.alerts
         assert "Needs a person, result on placeholder date" in alert
         assert "28249" in alert
+        # The record names the problem: the kind and the parked key (SB-2313).
+        (meta,) = World.meta
+        assert meta["alert_kind"] == "results-missing"
+        assert meta["keys"] == ["28249"]
+        assert meta["context"]["placeholder"] == ["28249"]
         state = _state(tmp_path)
         assert state["submitted"] == ["26329"]
         assert state["still_missing"] == ["28249"]

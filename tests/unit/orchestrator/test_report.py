@@ -278,7 +278,9 @@ class TestIngestFailuresSection:
         assert "2 names, 91 matches" in report
 
     def test_the_section_names_the_fix(self) -> None:
-        assert "mt team alias add" in _report(ingest_failures=[_failure()])
+        report = _report(ingest_failures=[_failure()])
+        # The real syntax: the name goes in --alias (SB-2313 found it missing).
+        assert r"team alias add <team\> \-\-alias" in report
 
     def test_the_kind_distinguishes_a_division_from_a_team(self) -> None:
         report = _report(

@@ -14,7 +14,7 @@ from src.orchestrator.targets import TEAM_FILTER_TARGETS as _TARGET_TEAM_FILTER
 from src.orchestrator.targets import load_targets
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable
 
     from src.models.match_data import MatchData
     from src.models.tournament import TournamentContext, TournamentMatch
@@ -128,7 +128,21 @@ def _send_run_failure(
             target=target,
             phase=phase,
         )
-        _send_alert(settings, message, subject="[match-scraper-agent] Run failed")
+        _send_alert(
+            settings,
+            message,
+            subject="[match-scraper-agent] Run failed",
+            alert_kind="run-failed",
+            keys=[phase or "run", target or "all"],
+            context={
+                "run_id": run_id,
+                "reason": reason,
+                "detail": detail[:2000],
+                "target": target,
+                "phase": phase,
+                "env": env,
+            },
+        )
     except Exception as exc:  # pragma: no cover — belt and braces
         logger.warning("alert.failure_report_failed", error=str(exc))
 
@@ -193,8 +207,29 @@ def _send_run_report(
         scrape_plan=ctx._scrape_plan,
     )
 
+    problems: list[str] = [
+        f"{f.get('kind', 'name')}:{f.get('raw_name', '')}"
+        for f in ingest_failures or []
+    ]
+    if ctx._submission_errors:
+        problems.append("publish-error")
+    if ctx._mt_status.startswith("failed:"):
+        problems.append("mt-status")
     delivered = _send_alert(
-        settings, report, subject="[match-scraper-agent] Run report"
+        settings,
+        report,
+        subject="[match-scraper-agent] Run report",
+        alert_kind="run-needs-attention",
+        keys=problems,
+        context={
+            "env": env,
+            "target": target,
+            "mt_status": ctx._mt_status,
+            "submission_errors": ctx._submission_errors[:20],
+            "ingest_failures": (ingest_failures or [])[:20],
+            "matches_found": result.matches_found,
+            "matches_submitted": result.matches_submitted,
+        },
     )
     if delivered and not ctx.dry_run:
         mark_alerted(ingest_failures, settings.alert_state_path, today)
@@ -909,6 +944,8 @@ def backfill(
                 settings,
                 escape(f"⚠️ Completeness backfill could not run: {reason}"),
                 subject="[match-scraper-agent] Completeness backfill failed",
+                alert_kind="completeness-failed",
+                context={"reason": reason, "leagues": chosen},
             )
         raise typer.Exit(code=1)
 
@@ -1024,6 +1061,19 @@ def backfill(
         if not problem and not fields.get("submitted"):
             logger.info("completeness.quiet", waiting=len(needs))
             return
+        new_placeholder = [
+            g.game_key for g in plan.placeholder if g.game_key in new_items
+        ]
+        new_no_bracket = [
+            g.game_key for g in plan.no_bracket if g.game_key in new_items
+        ]
+        problem_keys = [
+            *fields.get("repeats", []),
+            *fields.get("send_failed", []),
+            *fields.get("still_missing", []),
+            *new_placeholder,
+            *new_no_bracket,
+        ]
         _send_alert(
             settings,
             build_completeness_report(
@@ -1040,6 +1090,20 @@ def backfill(
             ),
             subject="[match-scraper-agent] Official results not in MT",
             kind="alert" if problem else "notify",
+            alert_kind="results-missing",
+            keys=problem_keys or (["refused"] if fields.get("refused") else []),
+            context={
+                "leagues": chosen,
+                "window": [str(start), str(end)],
+                "repeats": fields.get("repeats", []),
+                "send_failed": fields.get("send_failed", []),
+                "still_missing": fields.get("still_missing", []),
+                "placeholder": new_placeholder,
+                "no_bracket": new_no_bracket,
+                "confirmed": fields.get("confirmed", True),
+                "refused": fields.get("refused", ""),
+                "submitted": fields.get("submitted", 0),
+            },
         )
 
     if not creates:
@@ -1214,6 +1278,16 @@ def fixtures(
             settings,
             build_fixtures_report(env=env, **fields),
             subject="[match-scraper-agent] Upcoming fixtures not in MT",
+            alert_kind="fixtures-missing",
+            keys=[*fields.get("send_failed", []), *fields.get("still_missing", [])],
+            context={
+                "leagues": chosen,
+                **{
+                    k: v
+                    for k, v in fields.items()
+                    if isinstance(v, str | int | bool | list)
+                },
+            },
         )
 
     def fail(reason: str) -> NoReturn:
@@ -1223,6 +1297,8 @@ def fixtures(
                 settings,
                 escape(f"⚠️ Fixtures backfill could not run: {reason}"),
                 subject="[match-scraper-agent] Fixtures backfill failed",
+                alert_kind="fixtures-failed",
+                context={"reason": reason, "leagues": chosen},
             )
         raise typer.Exit(code=1)
 
@@ -1508,6 +1584,8 @@ def reconcile(
                 settings,
                 escape(f"⚠️ Reconcile could not run: {reason}"),
                 subject="[match-scraper-agent] Reconcile failed",
+                alert_kind="reconcile-failed",
+                context={"reason": reason},
             )
         raise typer.Exit(code=1)
 
@@ -1683,6 +1761,19 @@ def reconcile(
             ),
             subject="[match-scraper-agent] MT matches disagree with the feed",
             kind="alert" if problem else "notify",
+            alert_kind="reconcile-disagree",
+            keys=sorted(
+                {*new_items, *fields.get("send_failed", [])}
+                | ({"refused"} if fields.get("refused") else set())
+            ),
+            context={
+                "new_items": {k: needs[k] for k in sorted(new_items) if k in needs},
+                "report_only": report_only,
+                "send_failed": fields.get("send_failed", []),
+                "refused": fields.get("refused", ""),
+                "sent": fields.get("sent", [])[:50],
+                "log_path": fields.get("log_path", ""),
+            },
         )
 
     if len(to_send) > max_changes:
@@ -2476,6 +2567,9 @@ def _send_alert(
     *,
     subject: str,
     kind: Literal["alert", "notify"] = "alert",
+    alert_kind: str | None = None,
+    keys: Iterable[Any] = (),
+    context: dict[str, Any] | None = None,
 ) -> bool:
     """
     Send one message to settings.alert_channel, falling back to email on failure.
@@ -2488,10 +2582,24 @@ def _send_alert(
     message only informs ("notify", #sb-notify; SB-2309). A notification
     #sb-notify refuses — the bot not invited, say — goes to #sb-alerts rather
     than nowhere. Telegram has one chat and takes both.
+
+    An alert is saved as a record a coding agent can open, and ends with its
+    Investigate line (SB-2313); ``alert_kind``, ``keys`` and ``context`` go
+    into the record: the runbook it gets, its fingerprint, and the detail.
     """
     if not _alert_configured(settings):
         logger.debug("alert.skipped", channel=settings.alert_channel)
         return False
+
+    if kind == "alert":
+        message = _with_alert_record(
+            settings,
+            message,
+            subject=subject,
+            alert_kind=alert_kind,
+            keys=keys,
+            context=context,
+        )
 
     if settings.alert_channel == "slack":
         from src.orchestrator.slack_format import mdv2_to_slack
@@ -2511,6 +2619,44 @@ def _send_alert(
         return False
 
     return _send_telegram(settings, message, subject=subject)
+
+
+def _with_alert_record(
+    settings: AgentSettings,
+    message: str,
+    *,
+    subject: str,
+    alert_kind: str | None,
+    keys: Iterable[Any],
+    context: dict[str, Any] | None,
+) -> str:
+    """Save the alert's record and return the message with its Investigate line.
+
+    The message goes out unchanged when records are off, the subject is good
+    news, or the record could not be saved: an ID that opens nothing is worse
+    than none.
+    """
+    if not getattr(settings, "alert_records", False):
+        return message
+    if subject.endswith("published"):  # a schedule release: good news
+        return message
+    try:
+        from src.orchestrator import alert_record
+        from src.orchestrator.slack_format import mdv2_to_slack
+
+        record = alert_record.build(
+            subject=subject,
+            message=mdv2_to_slack(message),
+            kind=alert_kind,
+            keys=keys,
+            context=context,
+        )
+        if not alert_record.save(settings.alert_records_path, record):
+            return message
+    except Exception as exc:  # pragma: no cover — never cost the alert
+        logger.warning("alert_record.failed", error=str(exc))
+        return message
+    return f"{message}\n\n{alert_record.investigate_line(record.id)}"
 
 
 def _send_telegram(settings: AgentSettings, message: str, *, subject: str) -> bool:
@@ -2670,6 +2816,13 @@ def watchdog(
                 now=now,
             ),
             subject="[match-scraper-agent] No successful run in too long",
+            alert_kind="watchdog-stale",
+            context={
+                "last_run_at": str(last_run_at),
+                "age_hours": age_hours,
+                "max_age_hours": max_age_hours,
+                "reason": reason,
+            },
         )
 
     raise typer.Exit(code=10)
@@ -2725,6 +2878,8 @@ def digest(
                 settings,
                 escape(f"⚠️ Scores digest failed: could not read missing-table ({exc})"),
                 subject="[match-scraper-agent] Scores digest failed",
+                alert_kind="digest-failed",
+                context={"error": str(exc)[:1000]},
             )
         raise typer.Exit(code=1) from None
 
@@ -3038,3 +3193,78 @@ def _announce_fest_release(
             _send_alert(settings, build_fest_release_report(released), subject=subject)
         )
     return any(delivered)
+
+
+# --- Alert records (SB-2313) ---------------------------------------------------
+
+alert_app = typer.Typer(
+    help="Alert records: what each #sb-alerts message was about (SB-2313).",
+    no_args_is_help=True,
+)
+app.add_typer(alert_app, name="alert")
+
+
+def _alert_records_dir(path: str | None) -> str:
+    from src.orchestrator.settings import AgentSettings
+
+    return path or AgentSettings().alert_records_path
+
+
+def _load_alert_or_exit(directory: str, alert_id: str) -> Any:
+    from src.orchestrator import alert_record
+
+    if not alert_record.valid_id(alert_id):
+        typer.echo(f"Not an alert ID: {alert_id!r} (expected a-YYYYMMDD-HHMM-xxxx)")
+        raise typer.Exit(code=2)
+    record = alert_record.load(directory, alert_id)
+    if record is None:
+        typer.echo(
+            f"No record {alert_id} in {directory}. Records are kept "
+            f"{alert_record.KEEP_DAYS} days."
+        )
+        raise typer.Exit(code=1)
+    return record
+
+
+@alert_app.command("show")
+def alert_show(
+    alert_id: Annotated[str, typer.Argument(help="a-YYYYMMDD-HHMM-xxxx")],
+    path: Annotated[str | None, typer.Option(help="Records directory")] = None,
+) -> None:
+    """Print one alert record as JSON."""
+    record = _load_alert_or_exit(_alert_records_dir(path), alert_id)
+    typer.echo(record.model_dump_json(indent=2))
+
+
+@alert_app.command("brief")
+def alert_brief(
+    alert_id: Annotated[str, typer.Argument(help="a-YYYYMMDD-HHMM-xxxx")],
+    path: Annotated[str | None, typer.Option(help="Records directory")] = None,
+) -> None:
+    """Print a self-contained investigation prompt for one alert."""
+    from src.orchestrator import alert_record
+
+    directory = _alert_records_dir(path)
+    record = _load_alert_or_exit(directory, alert_id)
+    seen = [
+        r
+        for r in alert_record.list_records(directory, days=alert_record.KEEP_DAYS)
+        if r.fingerprint == record.fingerprint and r.id != record.id
+    ]
+    typer.echo(alert_record.brief(record, also_seen=seen))
+
+
+@alert_app.command("list")
+def alert_list(
+    days: Annotated[int, typer.Option(help="How far back")] = 7,
+    path: Annotated[str | None, typer.Option(help="Records directory")] = None,
+) -> None:
+    """List recent alerts, newest first: ID, kind, fingerprint."""
+    from src.orchestrator import alert_record
+
+    records = alert_record.list_records(_alert_records_dir(path), days=days)
+    if not records:
+        typer.echo(f"No alerts in the last {days} days.")
+        return
+    for r in records:
+        typer.echo(f"{r.id}  {r.kind:<22}  {r.fingerprint}")
