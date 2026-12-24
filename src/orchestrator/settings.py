@@ -156,6 +156,11 @@ class AgentSettings(BaseSettings):
     # alert_channel says.
     slack_bot_token: str = ""
     slack_alert_channel: str = "C0CDUDR6N6N"
+    # Notifications, as against alerts (SB-2309): the daily digest and the
+    # per-run activity summary, which inform and ask nothing of anyone. They
+    # go to #sb-notify, so #sb-alerts carries only what a person must act on.
+    # Empty sends them to slack_alert_channel.
+    slack_notify_channel: str = "C0CPKKTJQ02"
 
     # Telegram, used when alert_channel is "telegram"
     telegram_bot_token: str = ""
