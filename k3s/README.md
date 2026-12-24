@@ -144,19 +144,24 @@ fails.
 
 | Message | Kind | Sent when |
 |---|---|---|
-| Scores digest (`match-scraper-digest`) | notify | daily 23:30 ET: today's matches scored, matches played but still unscored, and the completeness count |
+| Scores digest (`match-scraper-digest`) | notify | daily 23:30 ET: today's matches scored, matches played but still unscored, the completeness count, and every finding **waiting for a person** with the day it was first seen (SB-2312) |
 | Activity summary | notify | after an agent run that changed MT: one total line ("MT updated: 14 new scores, 3 new fixtures, 2 moved") and one line per league with its conferences. The run reads MT for its dates before and after, waits up to `AGENT_ACTIVITY_SETTLE_SECONDS` (120) for the worker, and counts only the matches it scraped. A run that changed nothing sends nothing (SB-2311). `AGENT_ACTIVITY_SUMMARY=false` turns it off |
 | Run report | alert | a run has a problem: names missing-table rejected, publish errors, MT status failed. A few lines: the problems, one line for the run, the next run; per-target detail stays in the pod log (SB-2310). A match withheld because the feed has no score yet is not a problem and sends nothing; the digest lists it. A rejected name is reported once a day (`AGENT_ALERT_STATE_PATH` on the PVC), not on every run |
 | Run failed | alert | the agent crashed |
-| Completeness: results not in MT (`match-scraper-completeness`) | alert | nightly 22:40 ET, when a completed official result has no MT row, or one needs a person (result on the placeholder date) |
+| Completeness: results not in MT (`match-scraper-completeness`) | alert, or notify | nightly 22:40 ET. **Alert** when a send failed, a sent result did not land, a gap repeats, the job refused, or a finding needs a person **for the first time** (result on the placeholder date, no bracket). Results sent that landed, with nothing else to do: **notify**. Known findings are not re-alerted; the digest lists them (SB-2312) |
 | Completeness: fixtures not in MT | alert | same job: a fixture failed to send or did not land, a refusal, or no bracket |
-| Reconcile (`match-scraper-reconcile`) | alert | Monday: MT disagrees with the feed |
+| Reconcile (`match-scraper-reconcile`) | alert, or notify | Monday: MT disagrees with the feed. **Alert** on a failed send, a refusal, or a report-only finding seen for the first time. Corrections sent with nothing else to do: **notify**. Known findings are listed in the digest, not re-alerted (SB-2312) |
 | Watchdog | alert | no successful run in 8h |
 | Score canary | alert | Monday: games played and none scored, or a feed is missing |
 | Release watch | alert | a new season's schedule is published |
 | Fest schedule watch | alert | the MLS NEXT Fest schedule is published (SB-1774). The one alert sent **everywhere at once**: Telegram, Slack `#sb-alerts` with `@channel` (when `AGENT_SLACK_BOT_TOKEN` is set) and email (when `AGENT_RESEND_API_KEY` is set). Once, then the probe stops. A sustained outage of all three Fest pages alerts once |
 | "Could not run" (backfill, fixtures, reconcile, digest) | alert | the job itself failed |
 | Audit processor | alert | a match is in MT but no longer in the feed (manual review). Per-team audit findings are not sent. The audit CronJobs are not deployed |
+
+Findings that wait for a person are kept in `/data/agent-state/open-items.json`
+(`AGENT_OPEN_ITEMS_PATH`): each alerts once, the run it first appears, and drops
+off when the job no longer reports it. Only the scheduled full-scope runs of
+backfill and reconcile write it.
 
 A quiet run sends nothing. Silence is safe to read as healthy because the
 watchdog speaks when runs stop.

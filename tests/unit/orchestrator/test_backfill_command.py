@@ -96,6 +96,7 @@ class World:
     landed: set[str] = set()
     land_on_submit = True
     alerts: list[str] = []
+    notes: list[str] = []
     mt_reads = 0
     # Raise on these reads (1-based): an MT outage.
     fail_reads: set[int] = set()
@@ -125,6 +126,7 @@ def _fake_fetch(api_url, api_key, pages, expect_days=(), client=None):
 def _isolated(monkeypatch, tmp_path):
     World.events, World.rows, World.landed = [], [], set()
     World.land_on_submit, World.alerts, World.mt_reads = True, [], 0
+    World.notes = []
     World.fail_reads = set()
     FakeQueue.instances, FakeQueue.reachable, FakeQueue.fail_on = [], True, set()
     monkeypatch.setenv(
@@ -133,6 +135,7 @@ def _isolated(monkeypatch, tmp_path):
     monkeypatch.setenv("AGENT_QUEUE_NAME", "matches.prod")
     monkeypatch.setenv("AGENT_MISSING_TABLE_API_URL", "https://api.missingtable.com")
     monkeypatch.setenv("AGENT_COMPLETENESS_STATE_PATH", str(tmp_path / "gaps.json"))
+    monkeypatch.setenv("AGENT_OPEN_ITEMS_PATH", str(tmp_path / "open-items.json"))
     monkeypatch.delenv("AGENT_EXCHANGE_NAME", raising=False)
     monkeypatch.setattr("src.celery.queue_client.MatchQueueClient", FakeQueue)
     monkeypatch.setattr("src.orchestrator.completeness.read_feed", _fake_read_feed)
@@ -142,7 +145,12 @@ def _isolated(monkeypatch, tmp_path):
     monkeypatch.setattr(
         cli,
         "_send_alert",
-        lambda settings, message, subject: World.alerts.append(message) or True,
+        lambda settings, message, subject, kind="alert": (
+            World.alerts.append(message)
+            if kind == "alert"
+            else World.notes.append(message)
+        )
+        or True,
     )
     with freeze_time("2026-11-26 12:00:00"):
         yield
@@ -278,15 +286,26 @@ class TestSubmit:
         assert (sent["home_penalty_score"], sent["away_penalty_score"]) == (4, 2)
         assert "Sent but still not in MT: 0" in result.output
 
-    def test_alerts_with_counts_and_game_keys(self):
+    def test_a_gap_sent_and_landed_is_a_notification(self):
+        # Nothing for a person to do: #sb-notify, not #sb-alerts (SB-2312).
         World.events = [_event("26329")]
 
         _submit()
 
+        assert World.alerts == []
+        (note,) = World.notes
+        assert "were not in MT" in note
+        assert "26329" in note
+        assert "Southeast U16: 1" in note
+
+    def test_a_gap_that_does_not_land_alerts(self):
+        World.events = [_event("26329")]
+        World.land_on_submit = False
+
+        _submit()
+
         (alert,) = World.alerts
-        assert "were not in MT" in alert
         assert "26329" in alert
-        assert "Southeast U16: 1" in alert
 
     def test_records_state_for_the_next_run_and_the_digest(self, tmp_path):
         World.events = [_event("26329")]
@@ -359,6 +378,53 @@ class TestMaxChanges:
         assert result.exit_code == 10
         assert "--submit would refuse" in result.output
         assert FakeQueue.instances == []
+
+
+class TestOpenItems:
+    """A finding only a person can settle alerts once, then the digest has it."""
+
+    PARKED = staticmethod(lambda: _event("28249", day=PLACEHOLDER, on_placeholder=True))
+
+    def _ledger(self, tmp_path) -> dict:
+        return json.loads((tmp_path / "open-items.json").read_text())["items"]
+
+    def test_alerts_the_first_night_only(self, tmp_path):
+        World.events = [self.PARKED()]
+
+        _submit()
+        assert len(World.alerts) == 1
+        assert "28249" in World.alerts[0]
+
+        World.alerts = []
+        _submit()
+        assert World.alerts == []
+        assert World.notes == []
+        assert "results:28249" in self._ledger(tmp_path)
+
+    def test_a_known_item_is_left_out_of_an_alert_for_something_else(self, tmp_path):
+        World.events = [self.PARKED()]
+        _submit()
+        World.alerts = []
+
+        World.events = [self.PARKED(), _event("26329")]
+        World.land_on_submit = False
+        _submit()
+
+        (alert,) = World.alerts
+        assert "26329" in alert
+        assert "28249" not in alert
+
+    def test_a_resolved_item_drops_off(self, tmp_path):
+        World.events = [self.PARKED()]
+        _submit()
+        World.events = []
+        _submit()
+        assert self._ledger(tmp_path) == {}
+
+    def test_a_narrowed_run_does_not_touch_the_ledger(self, tmp_path):
+        World.events = [self.PARKED()]
+        _submit("--league", "Flex")
+        assert not (tmp_path / "open-items.json").exists()
 
 
 class TestNeedsAPerson:

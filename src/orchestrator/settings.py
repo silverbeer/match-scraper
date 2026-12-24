@@ -181,6 +181,9 @@ class AgentSettings(BaseSettings):
     # missing-table, and which it could not close (SB-1786). Read by the next
     # backfill, to escalate a gap that survived its own fix, and by the digest.
     completeness_state_path: str = "/data/agent-state/completeness.json"
+    # Findings that wait for a person, alerted once and then listed in the
+    # digest until resolved (SB-2312). Written by backfill and reconcile.
+    open_items_path: str = "/data/agent-state/open-items.json"
     # One JSON change log per submitting reconcile run, <run>.json, so every
     # correction sent to MT can be traced afterwards (SB-1787).
     reconcile_log_dir: str = "/data/agent-state/reconcile"

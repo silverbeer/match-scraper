@@ -166,12 +166,17 @@ def build_digest_report(
     summary: DigestSummary,
     not_in_mt: int | None = None,
     not_in_mt_as_of: date | None = None,
+    open_items: list[Any] | None = None,
 ) -> str:
     """Build the MarkdownV2 digest message.
 
     ``not_in_mt`` is the completeness backfill's last count of official
     results still absent from missing-table (SB-1786); None leaves the line
     out, which is what a cluster that has never run the backfill gets.
+
+    ``open_items`` are the findings waiting for a person (SB-2312). Each
+    alerted once, the night it first appeared; this lists them, with the day
+    they were first seen, until a job no longer reports them.
     """
     day_label = escape(summary.day.strftime("%a %-d %b"))
     lines = [f"*Scores digest* · _{day_label}_", ""]
@@ -212,4 +217,17 @@ def build_digest_report(
         )
         lines.append(escape(f"{icon} {not_in_mt} official results not in MT{stale}"))
 
+    if open_items:
+        lines.append(escape(f"📌 Waiting for a person: {len(open_items)}"))
+        for item in open_items[:_OPEN_ITEMS_SHOWN]:
+            since = item.first_seen.strftime("%-d %b")
+            lines.append(escape(f"  • {item.game_key}: {item.need} (since {since})"))
+        if len(open_items) > _OPEN_ITEMS_SHOWN:
+            rest = len(open_items) - _OPEN_ITEMS_SHOWN
+            lines.append(escape(f"  … {rest} more in {_LEDGER_NAME}"))
+
     return "\n".join(lines)
+
+
+_OPEN_ITEMS_SHOWN = 10
+_LEDGER_NAME = "open-items.json on the agent-state PVC"
