@@ -665,6 +665,29 @@ export MISSING_TABLE_API_TOKEN=...        # API token (if using API)
 - Days to look ahead: 3
 - Log Level: WARNING (quiet for CLI use)
 
+## Alert records (`match-scraper-agent alert`)
+
+Every #sb-alerts message carries an ID (SB-2313). In the cluster the records
+live on the agent-state PVC; from a laptop, read them through
+`scripts/alert-record.sh`, which runs the same command in a short-lived pod:
+
+```bash
+scripts/alert-record.sh list --days 14          # ID, kind, fingerprint, newest first
+scripts/alert-record.sh show a-20261224-0340-3f1c   # the record as JSON
+scripts/alert-record.sh brief a-20261224-0340-3f1c  # a prompt for a coding agent
+```
+
+Expected `list` output:
+
+```
+a-20261224-0340-3f1c  results-missing         results-missing:46959
+a-20261223-0340-9b02  results-missing         results-missing:46959
+```
+
+In Claude Code, `/investigate-alert <id>` does all of this and follows the
+runbook in `.claude/skills/investigate-alert/SKILL.md`. Locally, pass
+`--path <dir>` to read records from a copied directory.
+
 ## 🎨 Customization
 
 ### Colors and Styling

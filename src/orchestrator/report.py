@@ -142,7 +142,11 @@ def build_report(
         if len(failures) > _LIST_CAP:
             lines.append(escape(f"  … {len(failures) - _LIST_CAP} more in the pod log"))
         # The fix is one command per line above, so say which one.
-        lines.append(escape('  Fix a team name: mt team alias add <team> "<name>"'))
+        lines.append(
+            escape(
+                '  Fix a team name: mt --env prod team alias add <team> --alias "<name>"'
+            )
+        )
         lines.append("")
 
     # --- The run, in one line ---

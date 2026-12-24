@@ -184,6 +184,10 @@ class AgentSettings(BaseSettings):
     # Findings that wait for a person, alerted once and then listed in the
     # digest until resolved (SB-2312). Written by backfill and reconcile.
     open_items_path: str = "/data/agent-state/open-items.json"
+    # Each #sb-alerts message is saved here as a record a coding agent can
+    # open with /investigate-alert <id> (SB-2313). Off: alerts carry no ID.
+    alert_records: bool = True
+    alert_records_path: str = "/data/agent-state/alerts"
     # One JSON change log per submitting reconcile run, <run>.json, so every
     # correction sent to MT can be traced afterwards (SB-1787).
     reconcile_log_dir: str = "/data/agent-state/reconcile"
