@@ -17,6 +17,7 @@ from src.orchestrator.completeness import (
     _bracket_of,
     counts,
     diff,
+    feed_duplicates,
     fetch_mt_rows,
     in_window,
     missing_fixtures,
@@ -547,6 +548,52 @@ def _unescaped(message: str) -> list[str]:
             bad.append(message[max(0, i - 20) : i + 1])
         i += 1
     return bad
+
+
+class TestFeedDuplicates:
+    """One fixture under two game keys (SB-2308)."""
+
+    def test_a_twin_of_a_fixture_in_mt_is_a_duplicate(self):
+        # 6514 and 39016: Pioneer U13, AC River v 210 FC, 2027-01-16.
+        events = [_fixture("39016"), _fixture("6514")]
+        assert feed_duplicates(events, {"39016"}) == {"6514"}
+
+    def test_another_date_bracket_age_or_league_is_not_a_twin(self):
+        events = [
+            _fixture("1"),
+            _fixture("2", day=date(2027, 3, 20)),
+            _fixture("3", division="Pioneer"),
+            _fixture("4", age_group="U16"),
+            _event(
+                "5",
+                completed=False,
+                score=None,
+                match_date=date(2027, 3, 13),
+                league="Academy",
+            ),
+        ]
+        assert feed_duplicates(events, {"1"}) == set()
+
+    def test_twins_neither_in_mt_are_both_missing(self):
+        assert feed_duplicates([_fixture("1"), _fixture("2")], set()) == set()
+
+    def test_missing_fixtures_lists_the_twin_and_does_not_send_it(self):
+        row = _row("39016", match_status="scheduled", home_score=None, away_score=None)
+
+        plan = missing_fixtures([_fixture("39016"), _fixture("6514")], [row], TODAY)
+
+        assert plan.send == []
+        assert plan.duplicates == ["6514"]
+
+    def test_both_twins_missing_sends_both(self):
+        # Which key MT keeps is the worker's call; neither is known yet.
+        plan = missing_fixtures([_fixture("39016"), _fixture("6514")], [], TODAY)
+        assert [g.game_key for g in plan.send] == ["39016", "6514"]
+        assert plan.duplicates == []
+
+    def test_diff_does_not_resend_a_played_twin(self):
+        events = [_event("39016"), _event("6514")]
+        assert diff(events, [_row("39016")]) == []
 
 
 class TestCompletenessReportIsValidMarkdownV2:

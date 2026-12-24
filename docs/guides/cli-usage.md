@@ -433,6 +433,13 @@ Dry run: --submit would refuse: ... fixtures to send, more than --max-changes 30
   postponed.
 - **A row filed under another competition still counts as present**, as in
   `backfill`: resending is not the fix for a misfiled row.
+- **A fixture the feed lists twice** (same bracket, teams and date, two game
+  keys) is not sent when MT has it under the other key: the worker files the
+  second copy on the first one's row, so its key never appears in MT and
+  resending cannot change that. It is listed as "Feed duplicates of a fixture
+  MT has, not sent" and not alerted; `backfill` skips the same twins once
+  played (SB-2308). 22 Pioneer U13/U14 fixtures were listed twice on
+  2026-12-23.
 - **MT is read for the whole season**, up to the feed's last fixture, with the
   same paging and short-read guards as `backfill`.
 - **`--max-changes`** (default 300): more than that refuses, alerts and exits

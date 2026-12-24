@@ -1147,6 +1147,12 @@ def fixtures(
             "Feed marked played before the date, sent unscored: "
             f"{', '.join(plan.future_results)}"
         )
+    if plan.duplicates:
+        # Not alerted: MT has the fixture, under the feed's other game key.
+        typer.echo(
+            "Feed duplicates of a fixture MT has, not sent: "
+            f"{', '.join(plan.duplicates)}"
+        )
 
     report = {
         "found": found,
