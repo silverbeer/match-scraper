@@ -195,6 +195,36 @@ def _score(match: Match) -> str:
     return score
 
 
+def _same_fixture(event: FeedEvent) -> tuple:
+    """What makes two feed events the same fixture, whatever their game keys."""
+    return (
+        event.league,
+        event.division,
+        event.age_group,
+        event.match_date,
+        event.match.home_team,
+        event.match.away_team,
+    )
+
+
+def feed_duplicates(events: Iterable[FeedEvent], in_mt: set[str]) -> set[str]:
+    """Game keys on no MT row whose fixture MT has under another game key.
+
+    The feed lists some fixtures twice: same bracket, teams and date, two
+    game keys (22 Pioneer U13/U14 fixtures on 2026-12-23). MT keeps the first
+    one it is sent, and the worker files the second on that same row by teams
+    and date. So the second key never shows up on an MT row, and sending it
+    again cannot change that (SB-2308).
+    """
+    events = list(events)
+    present = {_same_fixture(e) for e in events if e.game_key in in_mt}
+    return {
+        e.game_key
+        for e in events
+        if e.game_key not in in_mt and _same_fixture(e) in present
+    }
+
+
 def diff(
     feed_events: Iterable[FeedEvent],
     mt_rows: Iterable[MtRow],
@@ -216,10 +246,14 @@ def diff(
     ``feed_keys`` adds game keys the feed holds but that could not become a
     :class:`FeedEvent` (no club name, say): they are still in the feed, so an
     MT row carrying one is not MT-only.
+
+    A feed duplicate of a fixture MT has under another game key is not a gap
+    (:func:`feed_duplicates`).
     """
     events = list(feed_events)
     rows = list(mt_rows)
     in_mt = {row.match_id for row in rows if row.match_id}
+    in_mt |= feed_duplicates(events, in_mt)
     in_feed = {event.game_key for event in events} | set(feed_keys)
     covered = {(event.league, event.match_type) for event in events}
     scope = {match_type for _, match_type in covered}
@@ -354,6 +388,11 @@ class FixturePlan(BaseModel):
         description="Game keys the feed marked played with a score while dated "
         "after today; sent unscored",
     )
+    duplicates: list[str] = Field(
+        default_factory=list,
+        description="Game keys the feed lists twice, whose fixture MT has "
+        "under the other game key; not sent",
+    )
 
 
 def missing_fixtures(
@@ -376,11 +415,18 @@ def missing_fixtures(
       forfeit, and :func:`triage` already holds it for a person.
     * A row filed under another competition still counts as present, as in
       :func:`diff`: resending is not the fix for a misfiled row.
+    * A feed duplicate of a fixture MT has under another game key is not
+      sent; it is listed in ``duplicates`` (:func:`feed_duplicates`).
     """
+    events = list(feed_events)
     in_mt = {row.match_id for row in mt_rows if row.match_id}
+    twins = feed_duplicates(events, in_mt)
     plan = FixturePlan()
-    for event in feed_events:
+    for event in events:
         if event.game_key in in_mt or event.match_date < today:
+            continue
+        if event.game_key in twins:
+            plan.duplicates.append(event.game_key)
             continue
         if event.has_result:
             if event.on_placeholder or event.match_date <= today:
@@ -405,6 +451,7 @@ def missing_fixtures(
         (plan.send if event.division else plan.no_bracket).append(gap)
     plan.send.sort(key=lambda g: (str(g.match_date), g.game_key))
     plan.no_bracket.sort(key=lambda g: (str(g.match_date), g.game_key))
+    plan.duplicates.sort()
     return plan
 
 

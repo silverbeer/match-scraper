@@ -33,7 +33,9 @@ def _event(
         match_id=game_key,
         match_datetime=datetime(day.year, day.month, day.day, 10, 0),
         home_team="Queen City Mutiny FC",
-        away_team="Nashville United Soccer Academy (NUSA Next)",
+        # One opponent per game key: two events with the same teams, bracket
+        # and date are one fixture listed twice (SB-2308).
+        away_team=f"Nashville United Soccer Academy {game_key}",
         home_score=1 if completed else None,
         away_score=1 if completed else None,
         home_penalty_score=4 if completed else None,
@@ -581,6 +583,22 @@ class TestFixturesCommand:
     def test_an_unknown_league_is_refused(self):
         result = _fixtures("--league", "ECNL")
         assert result.exit_code == 1
+
+    def test_a_feed_duplicate_is_listed_not_sent_or_alerted(self):
+        # Same fixture, two game keys: MT has it under 39016 (SB-2308).
+        twin = _event("39016", completed=False, day=SPRING)
+        World.events = [
+            twin,
+            twin.model_copy(update={"game_key": "6514"}),
+        ]
+        World.rows = [_row("39016")]
+
+        result = _fixtures_submit()
+
+        assert result.exit_code == 0, result.output
+        assert "Feed duplicates of a fixture MT has, not sent: 6514" in result.output
+        assert _published() == []
+        assert World.alerts == []
 
     def test_over_the_limit_publishes_nothing_and_alerts(self):
         World.events = [
