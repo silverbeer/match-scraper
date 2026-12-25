@@ -69,6 +69,7 @@ class AlertRecord(BaseModel):
     context: dict[str, Any] = Field(
         default_factory=dict, description="Structured detail: keys, errors, names"
     )
+    ticket: str = Field("", description="Linear ticket for it, if filed (SB-2314)")
 
     class Config:
         json_schema_extra = {
@@ -220,6 +221,11 @@ def list_records(directory: str | Path, *, days: int = 7) -> list[AlertRecord]:
     return out
 
 
+def marker(fingerprint: str) -> str:
+    """Plain-text dedup key for a Linear ticket: markdown cannot alter it (SB-2314)."""
+    return "alert-fp-" + hashlib.sha1(fingerprint.encode()).hexdigest()[:16]
+
+
 def investigate_line(alert_id: str) -> str:
     """MarkdownV2 footer for the alert. Code spans need no escaping inside."""
     return f"Investigate: `/investigate-alert {alert_id}`"
@@ -277,7 +283,12 @@ def brief(record: AlertRecord, *, also_seen: list[AlertRecord] | None = None) ->
         "2. End with a diagnosis and **one** proposed action, as an exact command.",
         "3. Any write to prod (MT data, a backfill with --submit, an alias) runs "
         "as a dry run first and only after a person says yes.",
-        "4. If the fix is code, offer to file a Linear ticket; put "
-        f"`<!-- alert-fp: {record.fingerprint} -->` in its body.",
+        (
+            f"4. The fix is tracked in {record.ticket}; work there."
+            if record.ticket
+            else "4. If the fix is code, offer to file a Linear ticket. Search "
+            f"Linear for `{marker(record.fingerprint)}` first and comment on a "
+            "ticket that has it; a new ticket carries it in its body."
+        ),
     ]
     return "\n".join(lines)

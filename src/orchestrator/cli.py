@@ -2656,7 +2656,45 @@ def _with_alert_record(
     except Exception as exc:  # pragma: no cover — never cost the alert
         logger.warning("alert_record.failed", error=str(exc))
         return message
-    return f"{message}\n\n{alert_record.investigate_line(record.id)}"
+    footer = alert_record.investigate_line(record.id)
+    ticket = _alert_ticket(settings, record)
+    if ticket:
+        footer = f"{footer}\n{ticket}"
+    return f"{message}\n\n{footer}"
+
+
+def _alert_ticket(settings: AgentSettings, record: Any) -> str:
+    """File or update the record's Linear ticket, if it is due one (SB-2314).
+
+    Returns the alert's Ticket line, or "" when no ticket applies or Linear
+    could not be asked. Never raises.
+    """
+    if not (
+        getattr(settings, "alert_tickets", False)
+        and getattr(settings, "linear_api_key", "")
+    ):
+        return ""
+    try:
+        from src.orchestrator import alert_record, alert_tickets
+
+        history = alert_record.list_records(settings.alert_records_path, days=8)
+        plan = alert_tickets.due(record, history)
+        if plan is None:
+            return ""
+        outcome = alert_tickets.file_or_update(
+            record,
+            plan,
+            transport=alert_tickets.http_transport(settings.linear_api_key),
+            ledger=alert_tickets.Ledger(settings.alert_tickets_path),
+        )
+        if outcome is None:
+            return ""
+        record.ticket = outcome.identifier
+        alert_record.save(settings.alert_records_path, record)
+        return alert_tickets.ticket_line(outcome)
+    except Exception as exc:  # pragma: no cover — never cost the alert
+        logger.warning("alert_tickets.failed", error=str(exc))
+        return ""
 
 
 def _send_telegram(settings: AgentSettings, message: str, *, subject: str) -> bool:

@@ -189,6 +189,43 @@ nights has two IDs and one fingerprint, and the brief says it was seen before.
 Records are pruned after 60 days, and to 500 at most. A job without the PVC
 (score canary, QoP) sends its alerts without an ID.
 
+### Alerts that file a Linear ticket
+
+A **code-shaped** alert also gets a Linear ticket, its body the investigation
+brief, and the alert says which (SB-2314):
+
+```
+Ticket: SB-2401 (new ticket)
+```
+
+| Alert | Ticket when |
+|---|---|
+| Run failed in the pipeline (an exception) | the first time |
+| Run failed in planning / targets (MT or the feed down) | twice in 24 h |
+| Results sent two nights and still not in MT | the first time (already a repeat) |
+| Publish errors | on two runs in 24 h |
+| MT status unreadable | on three runs in 24 h (the cold-start 500 is routine) |
+| Watchdog: no successful run | the first time |
+| A job refused to run (backfill, fixtures, reconcile, digest, release watch) | twice in 7 days |
+
+Never: rejected team names (an alias), results on the placeholder date,
+reconcile disagreements. Those are a person's call and the digest lists them.
+
+**One ticket per problem, never two.** The ticket fingerprint is hashed into a
+marker, `alert-fp-<16 hex>`, in the ticket's description, and Linear is
+searched for it (every state, archived too) before anything is filed:
+
+* open → a comment, at most one a day;
+* done within 30 days → reopened to Todo with "came back after the fix";
+* done longer ago → a comment; canceled or duplicate → nothing, a person decided;
+* not found → filed (label `alert`, assigned, estimate 2, Todo).
+
+If Linear cannot be searched, nothing is filed: the next alert tries again.
+`/data/agent-state/alert-tickets.json` remembers what this cluster filed, only
+to cover the seconds Linear's search lags a create; Linear wins. Needs
+`AGENT_LINEAR_API_KEY` in `match-scraper-agent-secret`; off with
+`AGENT_ALERT_TICKETS=false`.
+
 ## What is NOT deployed, deliberately
 
 | Manifest | Why |
@@ -225,6 +262,7 @@ Both CronJobs mount the `agent-state` PVC at `/data/agent-state`:
 * `release-watch.json` — which targets have already been announced. Without it the watcher re-announces every 30 minutes (SB-554).
 * `open-items.json` — findings waiting for a person, alerted once (SB-2312).
 * `alerts/` — one record per alert, for `/investigate-alert` (SB-2313).
+* `alert-tickets.json` — which Linear ticket this cluster filed per problem (SB-2314); a cache, Linear is the authority.
 
 Setting `AGENT_JOURNAL_S3_BUCKET` switches both to S3 instead. The cluster has no AWS credentials, so the PVC is the live path.
 
