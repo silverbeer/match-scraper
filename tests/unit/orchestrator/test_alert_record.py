@@ -158,7 +158,7 @@ class TestBrief:
         assert "runbook section `results-missing`" in text
         assert "logs match-scraper-completeness-29968060-cz4ck" in text
         assert '"placeholder"' in text
-        assert "<!-- alert-fp: results-missing:46959 -->" in text
+        assert alert_record.marker("results-missing:46959") in text
         assert "dry run first" in text
 
     def test_repeats_are_called_out(self):
@@ -244,6 +244,13 @@ class TestSendAlert:
             )
         assert "Investigate" not in slack.call_args.args[1]
         assert self._saved(settings) == []
+
+
+class TestBriefTicket:
+    def test_a_filed_ticket_is_named(self):
+        record = _record()
+        record.ticket = "SB-9001"
+        assert "tracked in SB-9001" in alert_record.brief(record)
 
 
 class TestCli:

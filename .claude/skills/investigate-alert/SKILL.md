@@ -56,10 +56,11 @@ and a **fingerprint** that names the problem, not the occurrence.
    - Writes to prod (MT data, `mt` admin commands, a backfill or reconcile with
      `--submit`) need a dry run first and the user's explicit yes, every time.
    - Never run `k3s/deploy.sh`. Never print a secret.
-   - A code fix: offer a Linear ticket (`linear.sh new … --label adhoc --estimate N`)
-     whose body includes the brief and the line `<!-- alert-fp: <fingerprint> -->`.
-     Search Linear for that fingerprint first; if a ticket exists, comment on it
-     instead of filing another.
+   - Code-shaped alerts file their own Linear ticket (SB-2314): the alert's
+     `Ticket:` line and the record's `ticket` field name it. Work on that one.
+   - Filing one by hand: the brief's `alert-fp-…` marker must be in the body.
+     Search Linear for the marker first; if a ticket has it, comment there.
+     Never file a second ticket for one marker.
 
 ## One-off in-cluster runs
 

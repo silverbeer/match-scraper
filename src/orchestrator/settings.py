@@ -188,6 +188,11 @@ class AgentSettings(BaseSettings):
     # open with /investigate-alert <id> (SB-2313). Off: alerts carry no ID.
     alert_records: bool = True
     alert_records_path: str = "/data/agent-state/alerts"
+    # Code-shaped alerts file one Linear ticket per problem, never two
+    # (SB-2314). Needs a Linear API key; without one, nothing is filed.
+    alert_tickets: bool = True
+    alert_tickets_path: str = "/data/agent-state/alert-tickets.json"
+    linear_api_key: str = ""
     # One JSON change log per submitting reconcile run, <run>.json, so every
     # correction sent to MT can be traced afterwards (SB-1787).
     reconcile_log_dir: str = "/data/agent-state/reconcile"
