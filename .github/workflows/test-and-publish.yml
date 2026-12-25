@@ -211,13 +211,17 @@ jobs:
           path: site/reports/
           retention-days: 30
 
+      # The coverage site is nice to have; the image build needs only the
+      # tests. A Pages outage (2026-12-25) must not keep main off prod (SB-2316).
       - name: Setup Pages
         uses: actions/configure-pages@v4
         if: github.ref == 'refs/heads/main'
+        continue-on-error: true
 
       - name: Upload pages artifact
         uses: actions/upload-pages-artifact@v3
         if: github.ref == 'refs/heads/main'
+        continue-on-error: true
         with:
           path: './site'
 
@@ -225,6 +229,7 @@ jobs:
         id: deployment
         uses: actions/deploy-pages@v4
         if: github.ref == 'refs/heads/main'
+        continue-on-error: true
 
   # Build and publish the CronJob image. Runs only on main, only after the
   # tests pass — the K3s CronJobs pull :latest with imagePullPolicy: Always,
