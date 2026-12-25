@@ -189,6 +189,10 @@ nights has two IDs and one fingerprint, and the brief says it was seen before.
 Records are pruned after 60 days, and to 500 at most. A job without the PVC
 (score canary, QoP) sends its alerts without an ID.
 
+The alert resolver on the mac mini (`ops/alert-resolver/`, SB-2315) does this
+by itself: it diagnoses each new alert in its Slack thread and proposes one
+command; reply `approve`, `reject`, `ticket`, or anything else to steer it.
+
 ### Alerts that file a Linear ticket
 
 A **code-shaped** alert also gets a Linear ticket, its body the investigation

@@ -11,6 +11,8 @@ Two layers, one package:
 - `src/scraper`, `src/models`, `src/celery`, `src/cli` — the scraping engine. Playwright automation, filter application, match extraction, data models, and the `mls-scraper` CLI.
 - `src/orchestrator` — decides *what* to scrape and *when*. Queries MT for current state, computes a per-target plan (FULL_SYNC / SCORE_SYNC / SKIP), applies modifier rules from the previous run's journal, executes, and reports to Slack #sb-alerts (`AGENT_ALERT_CHANNEL`, default `slack`; `telegram` switches back, SB-2079). Entry point `match-scraper-agent`. **No LLM** — this is a deterministic rules engine, despite the "agent" name it inherited.
 
+`src/resolver` — the alert resolver (SB-2315): a launchd agent on the mac mini that diagnoses each #sb-alerts alert in its Slack thread with a read-only headless Claude Code run and runs an allowlisted fix on a person's `approve`. See `ops/alert-resolver/README.md`.
+
 `k3s/` is **live**, not historical: it holds the manifests production runs from. See `k3s/README.md`. (`scripts/deploy-k3s.sh` and `k3s/rabbitmq/`, `k3s/workers/` do predate this and are still historical.)
 
 **Merging to main deploys.** CI builds `ghcr.io/silverbeer/match-scraper:latest` on every push to main, and the CronJobs pull with `imagePullPolicy: Always`, so main reaches production on the next tick.

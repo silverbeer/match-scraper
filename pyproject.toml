@@ -44,6 +44,7 @@ dependencies = [
 run-e2e-test = "scripts.run_e2e_test:main"
 mls-scraper = "src.cli.main:app"
 match-scraper-agent = "src.orchestrator.cli:app"
+alert-resolver = "src.resolver.cli:app"
 
 [dependency-groups]
 dev = [

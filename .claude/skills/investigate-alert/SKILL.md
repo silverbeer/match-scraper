@@ -38,6 +38,13 @@ and a **fingerprint** that names the problem, not the occurrence.
    #   from matches where match_id = '<key>';
    ```
 
+   The official feed, for game keys (row plus every fixture between the same
+   teams — a rescheduled copy, the reverse fixture, a re-keyed duplicate):
+
+   ```bash
+   .venv/bin/python scripts/feed_match.py 46959 26847
+   ```
+
    `command kubectl` (not `kubectl`: the rtk wrapper drops `--context`), context
    `rancher-desktop`, namespace `match-scraper`.
 
