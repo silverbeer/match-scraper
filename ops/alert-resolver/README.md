@@ -21,6 +21,9 @@ Then it reads the thread. Only `RESOLVER_USERS` count (default: silverbeer.io,
 | `ticket` | files the alert's Linear ticket, never a duplicate (SB-2314) |
 | anything else | steering: the diagnosis runs again with your reply |
 
+Each reply it acts on gets a 👀 reaction first, so you can see it was heard
+before the answer lands (SB-2320).
+
 ## What an approval can run
 
 `src/resolver/actions.py`, parsed into an argv and run without a shell:

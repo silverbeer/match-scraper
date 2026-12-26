@@ -101,6 +101,8 @@ class FakeSlack:
         self.top: list[dict] = []
         self.threads: dict[str, list[dict]] = {}
         self.posts: list[tuple[str, str]] = []
+        self.reactions: list[tuple[str, str]] = []
+        self.react_error: Exception | None = None
 
     def history(self, channel, oldest):
         assert channel == CH
@@ -112,6 +114,11 @@ class FakeSlack:
     def post(self, channel, text, *, thread_ts=None):
         self.posts.append((thread_ts, text))
         return "9999.0"
+
+    def react(self, channel, ts, name):
+        if self.react_error:
+            raise self.react_error
+        self.reactions.append((ts, name))
 
     def say(self, ts, text, user=ME, at="2000.0"):
         self.threads.setdefault(ts, []).append({"ts": at, "user": user, "text": text})
@@ -237,6 +244,7 @@ class TestReplies:
         )
         tick(state, deps)
         assert calls["run"] == [] and slack.posts == []
+        assert slack.reactions == []
 
     def test_a_disallowed_proposal_is_never_run(self, world):
         state, deps, slack, calls, diagnosis = world
@@ -280,6 +288,14 @@ class TestReplies:
         tick(state, deps)
         assert calls["ticket"] == ["a-20261225-0340-abcd"]
         assert slack.posts[-1][1] == "🎫 SB-9001 (new ticket)"
+        assert slack.reactions == [("2000.0", "eyes")]
+
+    def test_a_failed_reaction_never_stops_the_reply(self, world):
+        state, deps, slack, calls, _ = self._ready(world)
+        slack.react_error = RuntimeError("missing_scope")
+        slack.say("1001.0", "ticket")
+        tick(state, deps)
+        assert calls["ticket"] == ["a-20261225-0340-abcd"]
 
     def test_anything_else_steers_a_new_diagnosis(self, world):
         state, deps, slack, calls, _ = self._ready(world)

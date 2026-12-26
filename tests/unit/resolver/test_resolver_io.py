@@ -51,6 +51,26 @@ class TestSlack:
             "thread_ts": "1",
         }
 
+    def test_react(self, monkeypatch):
+        seen = []
+        self._patch(monkeypatch, {"ok": True}, seen)
+        Slack("x").react("C", "1.5", "eyes")
+        assert seen[0][0].endswith("/reactions.add")
+        assert seen[0][1]["json"] == {
+            "channel": "C",
+            "timestamp": "1.5",
+            "name": "eyes",
+        }
+
+    def test_react_twice_is_fine(self, monkeypatch):
+        self._patch(monkeypatch, {"ok": False, "error": "already_reacted"}, [])
+        Slack("x").react("C", "1", "eyes")
+
+    def test_react_other_errors_raise(self, monkeypatch):
+        self._patch(monkeypatch, {"ok": False, "error": "missing_scope"}, [])
+        with pytest.raises(SlackError, match="missing_scope"):
+            Slack("x").react("C", "1", "eyes")
+
     def test_errors_raise(self, monkeypatch):
         self._patch(monkeypatch, {"ok": False, "error": "not_in_channel"}, [])
         with pytest.raises(SlackError, match="not_in_channel"):
