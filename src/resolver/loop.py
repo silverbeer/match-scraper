@@ -114,9 +114,18 @@ def tick(state: ResolverState, deps: Deps) -> None:
             thread.seen = reply["ts"]
             if reply.get("bot_id") or reply.get("user") not in deps.allowed_users:
                 continue
+            _heard(deps, reply["ts"])
             _reply(ts, thread, reply.get("text", ""), deps)
             if thread.status == "rejected":
                 break
+
+
+def _heard(deps: Deps, ts: str) -> None:
+    """👀 on a reply the resolver will act on. Best-effort (SB-2320)."""
+    try:
+        deps.slack.react(deps.channel, ts, "eyes")
+    except Exception as exc:  # noqa: BLE001 - a reaction is never worth a stop
+        logger.warning("resolver.react_failed", ts=ts, error=str(exc)[:200])
 
 
 def _post(deps: Deps, ts: str, text: str) -> None:

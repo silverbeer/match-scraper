@@ -3,7 +3,8 @@
 Polling, not Socket Mode: the sb-agent app's one socket connection belongs to
 sb-support (sb-agents namespace), and Slack spreads an app's events across all
 its connections, so a second listener would steal half of sb-support's
-messages. ``channels:history`` and ``chat:write`` are all this needs.
+messages. ``channels:history``, ``chat:write`` and ``reactions:write`` are
+all this needs.
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ class Slack:
         self._timeout = timeout
 
     def _call(self, method: str, **params: Any) -> dict[str, Any]:
-        if method == "chat.postMessage":
+        if method in ("chat.postMessage", "reactions.add"):
             response = httpx.post(
                 f"{API}/{method}",
                 headers=self._headers,
@@ -66,3 +67,11 @@ class Slack:
         if thread_ts:
             params["thread_ts"] = thread_ts
         return self._call("chat.postMessage", **params)["ts"]
+
+    def react(self, channel: str, ts: str, name: str) -> None:
+        """Add an emoji reaction; one already there is fine (SB-2320)."""
+        try:
+            self._call("reactions.add", channel=channel, timestamp=ts, name=name)
+        except SlackError as exc:
+            if "already_reacted" not in str(exc):
+                raise
